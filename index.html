@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
   <script src="./supabase-config.js"></script>
-
   <style>
     body {
       font: 1rem/1.5 system-ui, sans-serif;
@@ -33,11 +32,16 @@
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-      column-gap: .75rem;
+      gap: .75rem;
     }
     .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .photo { display: block; max-width: 100%; height: auto; margin-top: .75rem; }
+    .photo { display: block; max-width: 100%; height: auto; margin: .75rem 0; }
     .hint { display: block; font-size: .9rem; }
+    .danger {
+      background: #fff; color: #8a281c;
+      border: 1px solid #a95b50; border-radius: .35rem;
+    }
+    .danger:disabled { opacity: .5; }
     summary { cursor: pointer; }
     [hidden] { display: none !important; }
   </style>
@@ -59,8 +63,8 @@
   </form>
 
   <div id="library-actions" class="actions" hidden>
-    <button id="new-recipe" type="button" data-opener>New Recipe</button>
-    <button id="reload" type="button">Reload Library</button>
+    <button id="new-recipe" type="button" data-guarded>New Recipe</button>
+    <button id="reload" type="button" data-guarded>Reload Library</button>
     <button id="logout" type="button">Sign out</button>
   </div>
 
@@ -116,8 +120,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const $ = id => document.getElementById(id);
-    const bakeColumns = 'id, baked_on, notes, created_at, batch_snapshot';
-    const formats = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+    const bakeColumns = 'id, baked_on, notes, created_at, batch_snapshot, photo_deleted_at';
+    const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
     const photoUrls = new Set();
     let db, session = null, busy = false, draft = null;
 
@@ -129,21 +133,24 @@
       return node;
     }
 
-    function button(parent, text, action, opener = false) {
+    function button(parent, text, handler, guarded = false) {
       const node = add(parent, 'button', text);
       node.type = 'button';
-      if (opener) node.setAttribute('data-opener', '');
-      node.addEventListener('click', action);
+      node.addEventListener('click', handler);
+      if (guarded) {
+        node.setAttribute('data-guarded', '');
+        node.disabled = busy || !session || Boolean(draft);
+      }
       return node;
     }
 
     function status(text) { $('status').textContent = text; }
     function errorText(error) { return error?.message || 'Something went wrong.'; }
-    function grams(n) { return `${n > 0 && n < .01 ? String(n) : formats.format(n)} g`; }
+    function grams(n) { return `${n > 0 && n < .01 ? String(n) : format.format(n)} g`; }
 
     function targetLine(batch) {
       const { loaves, grams_per_loaf: perLoaf } = batch;
-      return `Target: ${formats.format(loaves)} ${loaves === 1 ? 'loaf' : 'loaves'} × ` +
+      return `Target: ${format.format(loaves)} ${loaves === 1 ? 'loaf' : 'loaves'} × ` +
         `${grams(perLoaf)} = ${grams(loaves * perLoaf)} of dough.`;
     }
 
@@ -163,8 +170,7 @@
       $('recipe-fields').disabled = busy || !session;
       $('bake-fields').disabled = busy || !session;
       $('logout').disabled = busy;
-      $('reload').disabled = busy || Boolean(draft);
-      for (const node of document.querySelectorAll('[data-opener]')) {
+      for (const node of document.querySelectorAll('[data-guarded]')) {
         node.disabled = busy || !session || Boolean(draft);
       }
     }
@@ -174,9 +180,15 @@
       updateControls();
     }
 
-    function clearPhotoUrls() {
+    function releasePhoto(url) {
+      URL.revokeObjectURL(url);
+      photoUrls.delete(url);
+    }
+
+    function clearLibrary() {
       for (const url of photoUrls) URL.revokeObjectURL(url);
       photoUrls.clear();
+      $('recipes').replaceChildren();
     }
 
     function closeEditor(restoreFocus = false) {
@@ -206,28 +218,30 @@
       $('library-actions').hidden = !session;
       if (!session) {
         closeEditor();
-        clearPhotoUrls();
-        $('recipes').replaceChildren();
+        clearLibrary();
         status('Sign in to view your recipes.');
       }
       updateControls();
     }
 
-    function openRecipe(opener, recipe = null, base = null) {
+    function openRecipe(opener, recipe = null, template = null, baseVersion = null) {
       if (busy || !session || draft) return;
       $('recipe-form').reset();
-      draft = { kind: 'recipe', opener, recipe, base };
-      $('name-field').hidden = Boolean(base);
-      $('recipe-name').disabled = Boolean(base);
-      $('note-field').hidden = !base;
-      $('change-note').disabled = !base;
-      $('change-note').required = Boolean(base);
-      $('recipe-title').textContent = base ? `${recipe.name} — New Revision` : 'New Recipe';
-      $('save-recipe').textContent = `Save as V${base ? base.version + 1 : 1}`;
-      if (base) {
-        $('ingredients').value = base.ingredients.map(i => `${i.name}, ${i.grams}`).join('\n');
-        $('method').value = base.method;
-        $('recipe-message').textContent = `Copied from V${base.version}. The original will stay unchanged.`;
+      draft = { kind: 'recipe', opener, recipe, baseVersion };
+      const isRevision = Boolean(recipe);
+      $('name-field').hidden = isRevision;
+      $('recipe-name').disabled = isRevision;
+      $('note-field').hidden = !isRevision;
+      $('change-note').disabled = !isRevision;
+      $('change-note').required = isRevision;
+      $('recipe-title').textContent = isRevision ? `${recipe.name} — New Revision` : 'New Recipe';
+      $('save-recipe').textContent = `Save as V${isRevision ? baseVersion + 1 : 1}`;
+      if (template) {
+        $('ingredients').value = template.ingredients.map(i => `${i.name}, ${i.grams}`).join('\n');
+        $('method').value = template.method;
+        $('recipe-message').textContent = `Copied from V${template.version}. The original will stay unchanged.`;
+      } else if (isRevision) {
+        $('recipe-message').textContent = 'No visible version remains to copy. Start this revision from scratch.';
       }
       showEditor('recipe');
     }
@@ -272,10 +286,9 @@
         add(fields, 'p', targetLine(batch));
         add(fields, 'p', 'Change any weight to what you used. Enter 0 if you left an ingredient out.');
         const grid = add(fields, 'div', '', 'grid');
-        for (const ingredient of batch.ingredients) {
-          const input = numericField(grid, `${ingredient.name} (g)`, 0, 'any', ingredient.grams);
-          const hint = add(input.parentElement, 'small',
-            `Calculator: ${grams(ingredient.grams)}`, 'hint');
+        for (const item of batch.ingredients) {
+          const input = numericField(grid, `${item.name} (g)`, 0, 'any', item.grams);
+          const hint = add(input.parentElement, 'small', `Calculator: ${grams(item.grams)}`, 'hint');
           hint.id = `planned-weight-${weightInputs.length}`;
           input.setAttribute('aria-describedby', hint.id);
           weightInputs.push(input);
@@ -341,21 +354,24 @@
         result.replaceChildren();
         const loaves = count.valueAsNumber;
         const perLoaf = weight.valueAsNumber;
-        const factor = loaves * perLoaf / original;
+        const target = loaves * perLoaf;
+        const factor = target / original;
         if (!Number.isSafeInteger(loaves) || loaves < 1 ||
-            !Number.isFinite(perLoaf) || perLoaf < 1 || !Number.isFinite(factor) || factor <= 0) {
+            !Number.isFinite(perLoaf) || perLoaf < 1 ||
+            !Number.isFinite(factor) || factor <= 0) {
           message.textContent = 'Enter a valid loaf count and dough weight.';
           return;
         }
+
         const scaled = ingredients.map(i => {
           const amount = i.grams * factor;
           return { name: i.name, grams: amount < .01 ? amount : Number(amount.toFixed(2)) };
         });
-        if (!Number.isFinite(loaves * perLoaf) ||
-            scaled.some(i => !Number.isFinite(i.grams) || i.grams <= 0)) {
-          message.textContent = 'Use a smaller batch size or check the ingredient weights.';
+        if (scaled.some(i => !Number.isFinite(i.grams) || i.grams <= 0)) {
+          message.textContent = 'Check the batch size and ingredient weights.';
           return;
         }
+
         const batch = { loaves, grams_per_loaf: perLoaf, ingredients: scaled };
         message.textContent = targetLine(batch);
         add(result, 'h4', 'Scaled ingredients for the whole batch');
@@ -364,8 +380,43 @@
         add(result, 'p', 'Rounded weights may not add up exactly to the target. Your recipe stays unchanged.');
         button(result, 'Log This Batch', event =>
           openBake(event.currentTarget, recipe, revision, bakeList, batch), true);
-        updateControls();
       });
+    }
+
+    async function softDelete({ kind, id, question, success, afterDelete, report = status }) {
+      if (busy || !session || draft || !window.confirm(question)) return;
+      setBusy(true);
+      try {
+        const { error } = await db.rpc('breadlab_soft_delete', {
+          p_kind: kind,
+          p_id: String(id)
+        });
+        if (error) throw error;
+      } catch (error) {
+        report(`Could not confirm the deletion: ${errorText(error)}`);
+        setBusy(false);
+        return;
+      }
+
+      try {
+        if (afterDelete) {
+          afterDelete();
+          status(success);
+        } else {
+          await loadLibrary(success);
+        }
+      } catch {
+        clearLibrary();
+        status(`${success} Click Reload Library to refresh.`);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function deleteButton(parent, label, options) {
+      const node = button(parent, label, () => softDelete(options), true);
+      node.classList.add('danger');
+      return node;
     }
 
     async function toJpeg(file) {
@@ -398,37 +449,75 @@
       }
     }
 
-    function showPhoto(panel, blob) {
-      if (!panel.isConnected) return;
-      const url = URL.createObjectURL(blob);
-      photoUrls.add(url);
-      panel.replaceChildren();
-      const image = add(panel, 'img', '', 'photo');
-      image.alt = 'Crumb photo for this bake';
-      image.src = url;
-    }
-
     function addPhotoSection(parent, bake, userId) {
+      if (bake.photo_deleted_at) {
+        add(parent, 'p', 'Crumb photo removed.', 'hint');
+        return null;
+      }
+
       const details = add(parent, 'details');
-      add(details, 'summary', 'Crumb photo — view or attach');
+      const summary = add(details, 'summary', 'Crumb photo — view or attach');
       const panel = add(details, 'div');
       const folder = `${userId}/${bake.id}`;
       const path = `${folder}/crumb.jpg`;
+      const isCurrent = () => panel.isConnected && session?.user.id === userId;
+
+      function showPhoto(blob) {
+        if (!isCurrent()) return;
+        const url = URL.createObjectURL(blob);
+        photoUrls.add(url);
+        panel.replaceChildren();
+        const image = add(panel, 'img', '', 'photo');
+        image.alt = 'Crumb photo for this bake';
+        image.src = url;
+        const message = add(panel, 'p');
+        message.setAttribute('role', 'status');
+
+        deleteButton(panel, 'Delete Photo', {
+          kind: 'photo',
+          id: bake.id,
+          question: 'Delete this crumb photo from Bread Lab? The bake and its notes will stay visible.',
+          success: 'Photo hidden. The bake is unchanged.',
+          report: text => { message.textContent = text; },
+          afterDelete: () => {
+            releasePhoto(url);
+            const notice = document.createElement('p');
+            notice.className = 'hint';
+            notice.textContent = 'Crumb photo removed.';
+            notice.tabIndex = -1;
+            details.replaceWith(notice);
+            notice.focus();
+          }
+        });
+      }
 
       async function loadPhoto() {
-        if (!panel.isConnected || session?.user.id !== userId) return;
+        if (!isCurrent()) return;
         panel.replaceChildren();
         const message = add(panel, 'p', 'Checking for a photo…');
         message.setAttribute('role', 'status');
         const bucket = db.storage.from('bake-photos');
+
         try {
+          // Recheck the flag before offering a photo or an upload.
+          const { data: current, error: flagError } = await db.from('bake_entries')
+            .select('photo_deleted_at').eq('id', bake.id).single();
+          if (flagError) throw flagError;
+          if (!isCurrent()) return;
+          if (current.photo_deleted_at) {
+            summary.textContent = 'Crumb photo removed';
+            panel.replaceChildren();
+            add(panel, 'p', 'This photo slot is no longer available.');
+            return;
+          }
+
           const { data: files, error } = await bucket.list(folder, { limit: 10, search: 'crumb.jpg' });
           if (error) throw error;
-          if (!panel.isConnected) return;
+          if (!isCurrent()) return;
           if (files.some(file => file.name === 'crumb.jpg')) {
             const { data, error: downloadError } = await bucket.download(path);
             if (downloadError) throw downloadError;
-            showPhoto(panel, data);
+            showPhoto(data);
             return;
           }
 
@@ -441,6 +530,7 @@
           outcome.setAttribute('role', 'status');
           const check = button(actions, 'Check for Saved Photo', loadPhoto);
           const upload = button(actions, 'Upload Photo', async () => {
+            if (!isCurrent()) return;
             const file = input.files?.[0];
             if (!file) {
               outcome.textContent = 'Choose a photo first.';
@@ -450,22 +540,23 @@
             outcome.textContent = 'Preparing photo…';
             try {
               const jpeg = await toJpeg(file);
-              if (!panel.isConnected || session?.user.id !== userId) return;
+              if (!isCurrent()) return;
               outcome.textContent = 'Uploading…';
               const { error: uploadError } = await bucket.upload(path, jpeg, {
                 contentType: 'image/jpeg', upsert: false
               });
               if (uploadError) throw uploadError;
-              showPhoto(panel, jpeg);
-            } catch (e) {
-              outcome.textContent = `Photo upload could not be confirmed. Your bake is saved. ${errorText(e)}`;
+              showPhoto(jpeg);
+            } catch (error) {
+              outcome.textContent =
+                `Photo upload could not be confirmed. Your bake is saved. ${errorText(error)}`;
             } finally {
               upload.disabled = input.disabled = check.disabled = false;
             }
           });
-        } catch (e) {
-          if (!panel.isConnected) return;
-          message.textContent = `Could not load the photo: ${errorText(e)}`;
+        } catch (error) {
+          if (!isCurrent()) return;
+          message.textContent = `Could not load the photo: ${errorText(error)}`;
           button(panel, 'Try Again', loadPhoto);
         }
       }
@@ -484,7 +575,7 @@
       const item = document.createElement('div');
       item.className = 'bake';
       item.dataset.date = bake.baked_on;
-      item.dataset.created = bake.created_at;
+      item.dataset.created = bake.created_at || '';
       add(item, 'strong', bake.baked_on);
       add(item, 'p', bake.notes, 'text');
 
@@ -504,11 +595,11 @@
 
       const photo = addPhotoSection(item, bake, userId);
       const next = [...list.children].find(node =>
-        node.dataset.date < bake.baked_on ||
-        (node.dataset.date === bake.baked_on && node.dataset.created < bake.created_at)
+        node.dataset.date < item.dataset.date ||
+        (node.dataset.date === item.dataset.date && node.dataset.created < item.dataset.created)
       );
       list.insertBefore(item, next || null);
-      return photo;
+      return { item, photo };
     }
 
     async function loadLibrary(successMessage = '') {
@@ -516,46 +607,77 @@
       const userId = session.user.id;
       const { data, error } = await db.from('recipes').select(`
         id, name,
-        recipe_revisions (
+        revision_numbers:recipe_revisions (version),
+        visible_revisions:recipe_revisions (
           id, version, ingredients, method, change_note, bake_entries (${bakeColumns})
         )
-      `).order('name');
+      `)
+        .is('deleted_at', null)
+        .is('visible_revisions.deleted_at', null)
+        .order('version', { ascending: false, referencedTable: 'revision_numbers' })
+        .limit(1, { referencedTable: 'revision_numbers' })
+        .order('name');
+
       if (error) throw error;
 
       const cards = document.createDocumentFragment();
       for (const recipe of data) {
         const card = add(cards, 'article');
         add(card, 'h2', recipe.name);
-        const revisions = [...recipe.recipe_revisions].sort((a, b) => b.version - a.version);
-        const latest = revisions[0];
-        if (!latest) {
-          add(card, 'p', 'No revisions saved yet.');
-          continue;
+        const revisions = [...recipe.visible_revisions].sort((a, b) => b.version - a.version);
+        const latestVisible = revisions[0] || null;
+        const highestVersion = recipe.revision_numbers[0]?.version;
+        const actions = add(card, 'div', '', 'actions');
+
+        if (Number.isInteger(highestVersion)) {
+          button(actions, 'New Revision', event =>
+            openRecipe(event.currentTarget, recipe, latestVisible, highestVersion), true);
         }
-        button(card, 'New Revision', e => openRecipe(e.currentTarget, recipe, latest), true);
+        deleteButton(actions, 'Delete Recipe', {
+          kind: 'recipe',
+          id: recipe.id,
+          question: `Delete “${recipe.name}” from Bread Lab? All its versions, bakes, and photos will be hidden.`,
+          success: `“${recipe.name}” and its versions are now hidden.`
+        });
+
+        if (!latestVisible) add(card, 'p', 'No visible versions.');
+
         for (const revision of revisions) {
           const entry = add(card, 'details', '', 'revision');
-          entry.open = revision === latest;
+          entry.open = revision === latestVisible;
           add(entry, 'summary', `V${revision.version}${revision.change_note ? ' — ' + revision.change_note : ''}`);
           const ingredients = add(entry, 'ul');
           for (const i of revision.ingredients) add(ingredients, 'li', `${i.name}: ${i.grams} g`);
           const list = document.createElement('div');
           addCalculator(entry, recipe, revision, list);
           add(entry, 'p', revision.method, 'text');
+
           const journal = add(entry, 'section', '', 'panel');
           add(journal, 'h3', `Bake Journal — V${revision.version}`);
-          button(journal, 'Log a Bake', e => openBake(e.currentTarget, recipe, revision, list), true);
+          button(journal, 'Log a Bake', event =>
+            openBake(event.currentTarget, recipe, revision, list), true);
           journal.append(list);
           if (!revision.bake_entries.length) {
             add(list, 'p', 'No bakes logged for this version yet.', 'no-bakes');
           }
           for (const bake of revision.bake_entries) insertBake(list, bake, userId);
+
+          const footer = add(entry, 'div', '', 'revision');
+          deleteButton(footer, `Delete V${revision.version}`, {
+            kind: 'version',
+            id: revision.id,
+            question: `Delete “${recipe.name}” V${revision.version}? Its bakes and photos will be hidden. Other versions will stay visible.`,
+            success: `“${recipe.name}” V${revision.version} is now hidden.`
+          });
         }
       }
-      clearPhotoUrls();
-      $('recipes').replaceChildren(cards);
+
+      clearLibrary();
+      $('recipes').append(cards);
       updateControls();
-      status(successMessage || (data.length ? 'Your recipe library' : 'No recipes yet. Click New Recipe to add one.'));
+      status(successMessage || (data.length
+        ? 'Your recipe library'
+        : 'No visible recipes. Click New Recipe to add one.'));
     }
 
     $('login').addEventListener('submit', async event => {
@@ -565,28 +687,29 @@
       status('Signing in…');
       try {
         const { data, error } = await db.auth.signInWithPassword({
-          email: $('email').value.trim(), password: $('password').value
+          email: $('email').value.trim(),
+          password: $('password').value
         });
         if (error) throw error;
         $('password').value = '';
         setSession(data.session);
         await loadLibrary();
-      } catch (e) {
-        status(errorText(e));
+      } catch (error) {
+        status(errorText(error));
       } finally {
         setBusy(false);
       }
     });
 
     $('logout').addEventListener('click', async () => {
-      if (busy || (draft && !confirm('Sign out and discard your unsaved edits?'))) return;
+      if (busy || (draft && !window.confirm('Sign out and discard your unsaved edits?'))) return;
       setBusy(true);
       try {
         const { error } = await db.auth.signOut({ scope: 'local' });
         if (error) throw error;
         setSession(null);
-      } catch (e) {
-        status(errorText(e));
+      } catch (error) {
+        status(errorText(error));
       } finally {
         setBusy(false);
       }
@@ -596,42 +719,45 @@
       if (busy || !session || draft) return;
       setBusy(true);
       try { await loadLibrary(); }
-      catch (e) { status(errorText(e)); }
+      catch (error) { status(errorText(error)); }
       finally { setBusy(false); }
     });
 
-    $('new-recipe').addEventListener('click', e => openRecipe(e.currentTarget));
+    $('new-recipe').addEventListener('click', event => openRecipe(event.currentTarget));
     $('cancel-recipe').addEventListener('click', () => closeEditor(true));
     $('cancel-bake').addEventListener('click', () => closeEditor(true));
 
     $('recipe-form').addEventListener('submit', async event => {
       event.preventDefault();
       if (busy || !session || draft?.kind !== 'recipe') return;
-      const { recipe, base } = draft;
+      const { recipe, baseVersion } = draft;
       const name = recipe ? recipe.name : $('recipe-name').value.trim();
       const method = $('method').value.trim();
       const note = $('change-note').value.trim();
       const message = $('recipe-message');
+
       setBusy(true);
       try {
         if (!name || !method) throw new Error('Enter a recipe name and method.');
-        if (base && !note) throw new Error('Enter a note about what changed.');
+        if (recipe && !note) throw new Error('Enter a note about what changed.');
         const values = { p_ingredients: readIngredients(), p_method: method };
         message.textContent = 'Saving…';
-        const { data, error } = base
+        const { data, error } = recipe
           ? await db.rpc('create_recipe_revision', {
-              ...values, p_recipe_id: recipe.id, p_base_version: base.version, p_change_note: note
+              ...values, p_recipe_id: recipe.id,
+              p_base_version: baseVersion, p_change_note: note
             })
           : await db.rpc('create_recipe_v1', { ...values, p_name: name });
         if (error) throw error;
-        const saved = base
+
+        const saved = recipe
           ? (Number.isInteger(data) ? `Saved ${name} as V${data}.` : `Saved a new revision of ${name}.`)
           : `Saved ${name} as V1.`;
         closeEditor();
         try { await loadLibrary(saved); }
         catch { status(`${saved} Click Reload Library to see it.`); }
-      } catch (e) {
-        message.textContent = errorText(e);
+      } catch (error) {
+        message.textContent = errorText(error);
       } finally {
         setBusy(false);
       }
@@ -644,6 +770,7 @@
       const userId = session.user.id;
       const message = $('bake-message');
       let saved;
+
       setBusy(true);
       try {
         const bakedOn = $('baked-on').value;
@@ -651,21 +778,25 @@
         if (!bakedOn || !notes) throw new Error('Enter the bake date and some notes.');
         const snapshot = readBatch(draft);
         message.textContent = 'Saving bake…';
+
         const row = { revision_id: revision.id, baked_on: bakedOn, notes };
         if (snapshot) row.batch_snapshot = snapshot;
         const { data, error } = await db.from('bake_entries').insert(row).select(bakeColumns).single();
         if (error) throw error;
         saved = data;
+
         closeEditor();
-        const photo = insertBake(list, saved, userId);
-        photo.closest('.revision').open = true;
-        photo.open = true;
-        photo.querySelector('summary').focus();
-        photo.scrollIntoView({ block: 'nearest' });
+        const { item, photo } = insertBake(list, saved, userId);
+        item.closest('.revision').open = true;
+        if (photo) {
+          photo.open = true;
+          photo.querySelector('summary').focus();
+        }
+        item.scrollIntoView({ block: 'nearest' });
         status(`${snapshot ? 'Batch' : 'Bake'} saved for ${recipe.name} V${revision.version}. Add a photo if you like.`);
-      } catch (e) {
+      } catch (error) {
         if (saved) status('Bake saved. Click Reload Library to see it.');
-        else message.textContent = errorText(e);
+        else message.textContent = errorText(error);
       } finally {
         setBusy(false);
       }
@@ -676,13 +807,14 @@
         throw new Error('Open Bread Lab at its HTTPS Netlify address.');
       }
       if (typeof projectUrl !== 'string' || typeof publishableKey !== 'string') {
-        throw new Error('Cannot read Supabase settings. Check that supabase-config.js is beside index.html and defines projectUrl and publishableKey.');
+        throw new Error('Cannot read Supabase settings. Check that supabase-config.js is beside index.html.');
       }
       if (!projectUrl.startsWith('https://') || !publishableKey.startsWith('sb_publishable_')) {
         throw new Error('Set your Supabase Project URL and publishable key in supabase-config.js.');
       }
       if (!window.supabase) throw new Error('Could not load Supabase. Refresh the page to try again.');
       db = window.supabase.createClient(projectUrl, publishableKey);
+
       setBusy(true);
       try {
         const { data, error } = await db.auth.getSession();
@@ -694,8 +826,7 @@
       }
     }
 
-    start().catch(e => status(errorText(e)));
+    start().catch(error => status(errorText(error)));
   </script>
 </body>
 </html>
-
