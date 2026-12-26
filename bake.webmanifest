@@ -1,0 +1,10 @@
+{
+  "id": "./",
+  "name": "Bread Lab",
+  "short_name": "Bread Lab",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf5eb",
+  "theme_color": "#faf5eb"
+}
