@@ -6,27 +6,59 @@
   <title>Bread Lab</title>
   <script src="./supabase-config.js"></script>
   <style>
+    :root { color-scheme: light; }
     body {
       font: 1rem/1.5 system-ui, sans-serif;
-      max-width: 42rem; margin: auto; padding: 1.25rem;
-      background: #faf5eb; color: #302319;
+      max-width: 42rem;
+      margin: auto;
+      padding: clamp(.75rem, 4vw, 1.25rem);
+      background: #faf5eb;
+      color: #302319;
     }
     label { display: block; margin-bottom: .75rem; }
-    input, textarea, select, button { font: inherit; padding: .5rem; }
-    input, textarea, select { display: block; width: 100%; box-sizing: border-box; }
+    input, textarea, select, button {
+      font: inherit;
+      padding: .45rem;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    input, textarea, select { display: block; width: 100%; min-width: 0; }
     textarea { resize: vertical; }
     fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
     article, .editor {
-      background: #fff; margin: 1rem 0; padding: 1rem;
-      border: 1px solid #ddd1bf; border-radius: .75rem;
+      background: white;
+      margin: 1rem 0;
+      padding: clamp(.65rem, 3vw, 1rem);
+      border: 1px solid #ddd1bf;
+      border-radius: .75rem;
     }
     .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .recipe-header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 25%);
+      gap: .65rem;
+      align-items: start;
+      margin-bottom: .75rem;
+    }
+    .recipe-header:not(.has-cover) { grid-template-columns: minmax(0, 1fr); }
+    .recipe-header h2 { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+    .cover {
+      width: 100%;
+      aspect-ratio: 1;
+      object-fit: cover;
+      display: block;
+      border-radius: .5rem;
+    }
     .revision, .bake, .divider {
-      border-top: 1px solid #e5dacc; margin-top: .75rem; padding-top: .75rem;
+      border-top: 1px solid #e5dacc;
+      margin-top: .75rem;
+      padding-top: .75rem;
     }
     .panel {
-      background: #faf5eb; border-radius: .5rem;
-      margin: .75rem 0; padding: .75rem;
+      background: #faf5eb;
+      border-radius: .5rem;
+      margin: .75rem 0;
+      padding: .75rem;
     }
     .panel h3, .panel h4 { margin-top: 0; }
     .grid {
@@ -34,14 +66,40 @@
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
       column-gap: .75rem;
     }
+    .weights {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+      margin: .45rem 0 .75rem;
+    }
+    .weights col:first-child { width: clamp(5.5rem, 29%, 9rem); }
+    .weights th, .weights td {
+      padding: .35rem .3rem;
+      border-bottom: 1px solid #e5dacc;
+      text-align: left;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    .weights td:first-child { font-variant-numeric: tabular-nums; }
+    .weights textarea {
+      min-height: 2.6rem;
+      overflow-wrap: anywhere;
+    }
+    @supports (field-sizing: content) {
+      .weights textarea { field-sizing: content; }
+    }
+    .weights td .actions { margin-top: .35rem; }
     .text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .photo { display: block; max-width: 100%; height: auto; margin: .75rem 0; }
     .hint { display: block; font-size: .9rem; }
     .danger {
-      background: #fff; color: #8a281c;
-      border: 1px solid #a95b50; border-radius: .35rem;
+      background: white;
+      color: #8a281c;
+      border: 1px solid #a95b50;
+      border-radius: .35rem;
     }
-    .danger:disabled { opacity: .5; }
+    button:disabled { opacity: .55; }
     summary { cursor: pointer; }
     [hidden] { display: none !important; }
   </style>
@@ -73,20 +131,19 @@
         <label id="name-field">Recipe name <input id="recipe-name" required></label>
 
         <h3>Preferments <small>(optional)</small></h3>
-        <p>Add a levain, poolish, or biga. Bread Lab assumes the whole build goes into the dough.</p>
+        <p>Add a levain, poolish, or biga. The whole build goes into the dough.</p>
         <div id="build-editors"></div>
         <button id="add-build" type="button">Add Preferment</button>
 
         <h3>Final Dough</h3>
-        <label>Ingredients — one per line, name followed by grams
-          <textarea id="ingredients" rows="6" required aria-describedby="final-help"
-                    placeholder="Bread flour, 500&#10;Water, 350&#10;Salt, 10"></textarea>
-        </label>
-        <p id="final-help" class="hint">
-          List only what goes directly into the final mix. Don’t enter the preferment
-          or its ingredients here again.
+        <p class="hint">
+          Enter one ingredient per row. List only what goes directly into the final mix.
+          Bread Lab adds the preferment for you.
         </p>
-        <label>Method <textarea id="method" rows="5" required></textarea></label>
+        <div id="ingredient-editor"></div>
+        <button id="add-ingredient" type="button">Add Ingredient</button>
+
+        <p><label>Method <textarea id="method" rows="5" required></textarea></label></p>
         <label id="note-field" hidden>What changed?
           <textarea id="change-note" rows="3"></textarea>
         </label>
@@ -124,6 +181,7 @@
   <script>
     const $ = id => document.getElementById(id);
     const bakeColumns = 'id, baked_on, notes, created_at, batch_snapshot, photo_deleted_at';
+    const coverBucket = 'recipe-loaf-photos';
     const buildTypes = { levain: 'Levain', poolish: 'Poolish', biga: 'Biga' };
     const leaveners = {
       instant: 'Instant Dry Yeast',
@@ -133,7 +191,8 @@
     const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
     const photoUrls = new Set();
     let db, session = null, busy = false, draft = null;
-    let buildEditors = [];
+    let buildEditors = [], ingredientRows = [], ingredientBody = null;
+    let inputNumber = 0;
 
     function add(parent, tag, text = '', className = '') {
       const node = document.createElement(tag);
@@ -143,14 +202,20 @@
       return node;
     }
 
-    function button(parent, text, handler, guarded = false) {
-      const node = add(parent, 'button', text);
+    function button(parent, label, handler, guarded = false) {
+      const node = add(parent, 'button', label);
       node.type = 'button';
       node.addEventListener('click', handler);
       if (guarded) {
-        node.setAttribute('data-guarded', '');
+        node.dataset.guarded = '';
         node.disabled = busy || !session || Boolean(draft);
       }
+      return node;
+    }
+
+    function dangerButton(parent, label, handler) {
+      const node = button(parent, label, handler, true);
+      node.classList.add('danger');
       return node;
     }
 
@@ -161,9 +226,14 @@
 
     function status(text) { $('status').textContent = text; }
     function errorText(error) { return error?.message || 'Something went wrong.'; }
-    function grams(n) { return `${n > 0 && n < .01 ? String(n) : format.format(n)} g`; }
+    function weightText(n) {
+      n = Number(n);
+      return n > 0 && n < .01 ? String(n) : format.format(n);
+    }
+    function grams(n) { return `${weightText(n)} g`; }
     function sumWeights(items) { return items.reduce((sum, item) => sum + Number(item.grams), 0); }
     function isBuild(item) { return item.preferment?.schema === 1; }
+    function validWeight(n) { return Number.isFinite(n) && n > 0; }
     function rounded(n) { return n >= .01 ? Number(n.toFixed(2)) : n; }
 
     function targetLine(batch) {
@@ -172,43 +242,74 @@
         `${grams(perLoaf)} = ${grams(loaves * perLoaf)} of dough.`;
     }
 
-    function numericField(parent, label, min, step, value = '') {
-      const input = add(add(parent, 'label', label), 'input');
+    function numberInput(parent, value = '', min = 0, step = 'any', required = true) {
+      const input = add(parent, 'input');
       input.type = 'number';
       input.inputMode = step === '1' ? 'numeric' : 'decimal';
       input.min = String(min);
       input.step = step;
-      input.required = true;
+      input.required = required;
       input.value = String(value);
       return input;
     }
 
+    function numberField(parent, label, value, min, step = 'any') {
+      return numberInput(add(parent, 'label', label), value, min, step);
+    }
+
     function selectField(parent, label, choices, initial) {
-      const select = add(add(parent, 'label', label), 'select');
+      const field = add(add(parent, 'label', label), 'select');
       for (const [value, text] of Object.entries(choices)) {
-        add(select, 'option', text).value = value;
+        add(field, 'option', text).value = value;
       }
-      select.value = initial;
-      return select;
+      field.value = initial;
+      return field;
     }
 
-    function listWeights(parent, ingredients) {
-      const list = add(parent, 'ul');
-      for (const item of ingredients) add(list, 'li', `${item.name}: ${grams(Number(item.grams))}`);
+    function weightTable(parent, label, leftHeading = 'Weight (g)') {
+      const table = add(parent, 'table', '', 'weights');
+      table.setAttribute('aria-label', label);
+      const cols = add(table, 'colgroup');
+      add(cols, 'col');
+      add(cols, 'col');
+      const heading = add(add(table, 'thead'), 'tr');
+      add(heading, 'th', leftHeading).scope = 'col';
+      add(heading, 'th', 'Ingredient / description').scope = 'col';
+      return add(table, 'tbody');
     }
 
-    function showBuilds(parent, ingredients, heading = 'Preferment builds') {
+    function weightRow(body) {
+      const row = add(body, 'tr');
+      return { row, left: add(row, 'td'), right: add(row, 'td') };
+    }
+
+    function descriptionField(parent, name, text = '') {
+      const input = add(parent, 'textarea');
+      input.rows = 2;
+      input.value = text;
+      input.setAttribute('aria-label', name);
+      return input;
+    }
+
+    function showWeights(parent, ingredients, label) {
+      const body = weightTable(parent, label);
+      for (const item of ingredients) {
+        const { left, right } = weightRow(body);
+        left.textContent = weightText(item.grams);
+        right.textContent = item.name;
+      }
+    }
+
+    function showBuilds(parent, ingredients, title = 'Preferment builds', showMethod = true) {
       const builds = ingredients.filter(isBuild);
       if (!builds.length) return;
-      add(parent, 'h4', heading);
+      add(parent, 'h4', title);
       for (const item of builds) {
         const build = item.preferment;
         const box = add(parent, 'div', '', 'divider');
         add(box, 'strong', `${item.name} — ${grams(sumWeights(build.ingredients))} build`);
-        listWeights(box, build.ingredients);
-        if (build.method && heading !== 'Planned preferment builds') {
-          add(box, 'p', build.method, 'text');
-        }
+        showWeights(box, build.ingredients, `${item.name} build weights`);
+        if (showMethod && build.method) add(box, 'p', build.method, 'text');
       }
     }
 
@@ -222,15 +323,35 @@
       }
     }
 
+    async function runBusy(task, report = status) {
+      busy = true;
+      updateControls();
+      try {
+        await task();
+      } catch (error) {
+        report(errorText(error));
+      } finally {
+        busy = false;
+        updateControls();
+      }
+    }
+
+    function recordPhoto(blob) {
+      const url = URL.createObjectURL(blob);
+      photoUrls.add(url);
+      return url;
+    }
+
     function releasePhoto(url) {
+      if (!url) return;
       URL.revokeObjectURL(url);
       photoUrls.delete(url);
     }
 
     function clearLibrary() {
+      $('recipes').replaceChildren();
       for (const url of photoUrls) URL.revokeObjectURL(url);
       photoUrls.clear();
-      $('recipes').replaceChildren();
     }
 
     function closeEditor(restoreFocus = false) {
@@ -242,7 +363,10 @@
         $(`${kind}-message`).textContent = '';
       }
       buildEditors = [];
+      ingredientRows = [];
+      ingredientBody = null;
       $('build-editors').replaceChildren();
+      $('ingredient-editor').replaceChildren();
       $('batch-fields').replaceChildren();
       $('batch-fields').hidden = true;
       updateControls();
@@ -268,35 +392,77 @@
       updateControls();
     }
 
+    function addIngredientRow(item = null, focus = false) {
+      const { row, left, right } = weightRow(ingredientBody);
+      const number = ++inputNumber;
+      const weight = numberInput(left, item?.grams ?? '', 0, 'any', false);
+      weight.setAttribute('aria-label', `Ingredient weight in grams, entry ${number}`);
+      const name = descriptionField(right, `Ingredient description, entry ${number}`, item?.name ?? '');
+      const entry = { row, weight, name };
+      ingredientRows.push(entry);
+
+      const actions = add(right, 'div', '', 'actions');
+      button(actions, 'Remove Row', () => {
+        ingredientRows = ingredientRows.filter(other => other !== entry);
+        row.remove();
+        if (!ingredientRows.length) addIngredientRow();
+        $('add-ingredient').focus();
+      }).setAttribute('aria-label', `Remove ingredient entry ${number}`);
+      if (focus) weight.focus();
+    }
+
+    function readIngredients() {
+      const ingredients = [];
+      for (const { weight, name } of ingredientRows) {
+        const text = name.value.trim();
+        if (!text && weight.value === '' && !weight.validity.badInput) continue;
+        if (!text || !validWeight(weight.valueAsNumber)) {
+          throw new Error('Each filled ingredient row needs a description and a weight greater than zero.');
+        }
+        ingredients.push({ name: text, grams: weight.valueAsNumber });
+      }
+      if (!ingredients.length) throw new Error('Enter at least one final-dough ingredient.');
+      return ingredients;
+    }
+
     function addBuildEditor(existing = null) {
-      const savedParts = existing?.ingredients || [];
-      const flourPart = savedParts[0];
-      const waterPart = savedParts[1];
-      const leavenerPart = savedParts[2];
+      const [flourPart, waterPart, leavenerPart] = existing?.ingredients || [];
       const box = add($('build-editors'), 'section', '', 'panel');
       add(box, 'h4', 'Preferment Build');
-      const grid = add(box, 'div', '', 'grid');
-      const type = selectField(grid, 'Type', buildTypes, existing?.type || 'levain');
-      const leavener = selectField(
-        grid, 'Leavener', leaveners, existing?.leavener || 'mother'
-      );
-      const flourName = add(add(grid, 'label', 'Flour name'), 'input');
-      flourName.value = flourPart?.name || 'Bread flour';
+      const options = add(box, 'div', '', 'grid');
+      const type = selectField(options, 'Type', buildTypes, existing?.type || 'levain');
+      const leavener = selectField(options, 'Leavener', leaveners, existing?.leavener || 'mother');
+      const body = weightTable(box, 'Preferment ingredient weights');
+
+      const flourRow = weightRow(body);
+      const flour = numberInput(flourRow.left, flourPart?.grams ?? '');
+      flour.setAttribute('aria-label', 'Preferment flour weight in grams');
+      const flourName = descriptionField(flourRow.right, 'Preferment flour description',
+        flourPart?.name || 'Bread flour');
       flourName.required = true;
-      const flour = numericField(grid, 'Flour (g)', 0, 'any', flourPart?.grams ?? '');
-      const water = numericField(grid, 'Water (g)', 0, 'any', waterPart?.grams ?? '');
-      const inoculation = numericField(
-        grid, 'Leavener (g)', 0, 'any', leavenerPart?.grams ?? ''
-      );
+
+      const waterRow = weightRow(body);
+      const water = numberInput(waterRow.left, waterPart?.grams ?? '');
+      water.setAttribute('aria-label', 'Preferment water weight in grams');
+      waterRow.right.textContent = 'Water';
+
+      const leavenerRow = weightRow(body);
+      const inoculation = numberInput(leavenerRow.left, leavenerPart?.grams ?? '');
+      const updateLeavener = () => {
+        const label = leaveners[leavener.value];
+        leavenerRow.right.textContent = label;
+        inoculation.setAttribute('aria-label', `${label} weight in grams`);
+      };
+      leavener.addEventListener('change', updateLeavener);
+      updateLeavener();
+
       const method = add(add(box, 'label', 'Build instructions (optional)'), 'textarea');
       method.rows = 2;
-      method.placeholder = 'Mixing, time, or temperature';
       method.value = existing?.method || '';
-
-      const editor = { box, type, leavener, flourName, flour, water, inoculation, method };
+      const editor = { type, leavener, flourName, flour, water, inoculation, method };
       buildEditors.push(editor);
       button(box, 'Remove This Build', () => {
-        buildEditors = buildEditors.filter(item => item !== editor);
+        buildEditors = buildEditors.filter(other => other !== editor);
         box.remove();
         $('add-build').focus();
       });
@@ -308,24 +474,21 @@
       return buildEditors.map(editor => {
         const type = editor.type.value;
         const leavener = editor.leavener.value;
-        const flourName = editor.flourName.value.trim();
         const baseName = buildTypes[type];
         const count = (counts.get(type) || 0) + 1;
         counts.set(type, count);
         const name = count === 1 ? baseName : `${baseName} ${count}`;
+
         const ingredients = [
-          { name: flourName, grams: editor.flour.valueAsNumber },
+          { name: editor.flourName.value.trim(), grams: editor.flour.valueAsNumber },
           { name: 'Water', grams: editor.water.valueAsNumber },
           { name: leaveners[leavener], grams: editor.inoculation.valueAsNumber }
         ];
         const total = sumWeights(ingredients);
-        if (!baseName || !leaveners[leavener] || !flourName ||
-            ingredients.some(item => !Number.isFinite(item.grams) || item.grams <= 0) ||
-            !Number.isFinite(total)) {
-          throw new Error(`${name || 'Each build'} needs a flour name and positive weights for flour, water, and leavener.`);
+        if (!baseName || !validWeight(total) ||
+            ingredients.some(item => !item.name || !validWeight(item.grams))) {
+          throw new Error('Each preferment needs a flour description and positive weights.');
         }
-
-        // For older screens, this still looks like one ingredient in the final dough.
         return {
           name,
           grams: total,
@@ -339,49 +502,45 @@
     function openRecipe(opener, recipe = null, template = null, baseVersion = null) {
       if (busy || !session || draft) return;
       $('recipe-form').reset();
-      buildEditors = [];
+      $('recipe-message').textContent = '';
       $('build-editors').replaceChildren();
+      $('ingredient-editor').replaceChildren();
+      buildEditors = [];
+      ingredientRows = [];
+      inputNumber = 0;
+      ingredientBody = weightTable($('ingredient-editor'), 'Final-dough ingredient editor');
       draft = { kind: 'recipe', opener, recipe, baseVersion };
-      const isRevision = Boolean(recipe);
-      $('name-field').hidden = isRevision;
-      $('recipe-name').disabled = isRevision;
-      $('note-field').hidden = !isRevision;
-      $('change-note').disabled = !isRevision;
-      $('change-note').required = isRevision;
-      $('recipe-title').textContent = isRevision ? `${recipe.name} — New Revision` : 'New Recipe';
-      $('save-recipe').textContent = `Save as V${isRevision ? baseVersion + 1 : 1}`;
+
+      const revision = Boolean(recipe);
+      $('name-field').hidden = revision;
+      $('recipe-name').disabled = revision;
+      $('note-field').hidden = !revision;
+      $('change-note').disabled = !revision;
+      $('change-note').required = revision;
+      $('recipe-title').textContent = revision ? `${recipe.name} — New Revision` : 'New Recipe';
+      $('save-recipe').textContent = `Save as V${revision ? baseVersion + 1 : 1}`;
 
       if (template) {
-        $('ingredients').value = template.ingredients.filter(item => !isBuild(item))
-          .map(item => `${item.name}, ${item.grams}`).join('\n');
-        for (const item of template.ingredients.filter(isBuild)) addBuildEditor(item.preferment);
+        for (const item of template.ingredients) {
+          if (isBuild(item)) addBuildEditor(item.preferment);
+          else addIngredientRow(item);
+        }
         $('method').value = template.method;
-        $('recipe-message').textContent = `Copied from V${template.version}. The original will stay unchanged.`;
-      } else if (isRevision) {
-        $('recipe-message').textContent = 'No visible version remains to copy. Start this revision from scratch.';
+        $('recipe-message').textContent = `Copied from V${template.version}. The original stays unchanged.`;
+      } else if (revision) {
+        $('recipe-message').textContent = 'No visible version remains to copy. Start from scratch.';
+      }
+
+      if (!ingredientRows.length) {
+        for (let n = 0; n < 3; n++) addIngredientRow();
       }
       showEditor('recipe');
     }
 
-    function readIngredients() {
-      const lines = $('ingredients').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-      if (!lines.length) throw new Error('Enter at least one final-dough ingredient.');
-      return lines.map(line => {
-        const comma = line.lastIndexOf(',');
-        const name = line.slice(0, comma).trim();
-        const amount = line.slice(comma + 1).trim();
-        const weight = Number(amount);
-        if (comma < 1 || !name ||
-            !/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(amount) ||
-            !Number.isFinite(weight) || weight <= 0) {
-          throw new Error(`Check "${line}". Use a format like Salt, 10.`);
-        }
-        return { name, grams: weight };
-      });
-    }
-
     function scaleIngredient(item, factor) {
-      if (!isBuild(item)) return { name: item.name, grams: rounded(Number(item.grams) * factor) };
+      if (!isBuild(item)) {
+        return { name: item.name, grams: rounded(Number(item.grams) * factor) };
+      }
       const ingredients = item.preferment.ingredients.map(part => ({
         name: part.name, grams: rounded(Number(part.grams) * factor)
       }));
@@ -392,18 +551,14 @@
       };
     }
 
-    function validWeight(n) {
-      return Number.isFinite(Number(n)) && Number(n) > 0;
-    }
-
     function weighable(item) {
-      if (!validWeight(item.grams)) return false;
+      const weight = Number(item.grams);
+      if (!validWeight(weight)) return false;
       if (!isBuild(item)) return true;
       const parts = item.preferment.ingredients;
       return Array.isArray(parts) && parts.length === 3 &&
-        parts.every(part => validWeight(part.grams)) &&
-        Number.isFinite(sumWeights(parts)) &&
-        Math.abs(sumWeights(parts) - Number(item.grams)) <= Number(item.grams) * 1e-10;
+        parts.every(part => validWeight(Number(part.grams))) &&
+        Math.abs(sumWeights(parts) - weight) <= weight * 1e-10;
     }
 
     function addCalculator(parent, recipe, revision, bakeList) {
@@ -419,8 +574,8 @@
       add(panel, 'p', `Original dough total: ${grams(original)}. Use dough weight before baking.`);
       const form = add(panel, 'form');
       const fields = add(form, 'div', '', 'grid');
-      const count = numericField(fields, 'Number of loaves', 1, '1', 1);
-      const weight = numericField(fields, 'Dough per loaf (g)', 1, 'any');
+      const count = numberField(fields, 'Number of loaves', 1, 1, '1');
+      const weight = numberField(fields, 'Dough per loaf (g)', '', 1);
       weight.placeholder = '750';
       add(form, 'button', 'Scale Ingredients').type = 'submit';
       const message = add(panel, 'p');
@@ -438,8 +593,7 @@
         const loaves = count.valueAsNumber;
         const perLoaf = weight.valueAsNumber;
         const factor = loaves * perLoaf / original;
-        if (!Number.isSafeInteger(loaves) || loaves < 1 ||
-            !Number.isFinite(perLoaf) || perLoaf < 1 || !validWeight(factor)) {
+        if (!Number.isSafeInteger(loaves) || loaves < 1 || !validWeight(factor)) {
           message.textContent = 'Enter a valid loaf count and dough weight.';
           return;
         }
@@ -454,9 +608,9 @@
         message.textContent = targetLine(batch);
         showBuilds(result, scaled, 'Scaled preferment builds — mix these first');
         add(result, 'h4', 'Scaled final dough — whole batch');
-        listWeights(result, scaled);
+        showWeights(result, scaled, 'Scaled final-dough weights');
         add(result, 'p', `Total from scaled weights: ${grams(sumWeights(scaled))}. ` +
-          'The preferment is counted once. Rounding may cause a small difference from the target.');
+          'The preferment is counted once. Rounding can cause a small difference from the target.');
         button(result, 'Log This Batch', event =>
           openBake(event.currentTarget, recipe, revision, bakeList, batch), true);
       });
@@ -483,15 +637,20 @@
       if (batch) {
         add(fields, 'h3', 'Actual final-dough weights');
         add(fields, 'p', targetLine(batch));
-        add(fields, 'p', 'Enter what went into the dough. For a preferment, enter its total weight added. Use 0 for an ingredient you left out.');
-        const grid = add(fields, 'div', '', 'grid');
-        for (const item of batch.ingredients) {
-          const input = numericField(grid, `${item.name} (g)`, 0, 'any', item.grams);
-          const hint = add(input.parentElement, 'small', `Calculator: ${grams(item.grams)}`, 'hint');
-          hint.id = `planned-weight-${weightInputs.length}`;
+        add(fields, 'p', 'For a preferment, enter the total weight added to the dough. Use 0 for an ingredient you left out.');
+        const body = weightTable(fields, 'Actual ingredient weights', 'Actual (g)');
+
+        for (const [index, item] of batch.ingredients.entries()) {
+          const { left, right } = weightRow(body);
+          const input = numberInput(left, item.grams);
+          input.setAttribute('aria-label', `Actual grams for ${item.name}, row ${index + 1}`);
+          right.textContent = item.name;
+          const hint = add(right, 'small', `Calculator: ${grams(item.grams)}`, 'hint');
+          hint.id = `planned-weight-${index}`;
           input.setAttribute('aria-describedby', hint.id);
           weightInputs.push(input);
         }
+
         const total = add(fields, 'p');
         total.setAttribute('aria-live', 'polite');
         const refresh = () => {
@@ -501,9 +660,9 @@
             ? `Actual ingredient total: ${grams(sum)}.`
             : 'Enter a valid weight for each ingredient.';
         };
-        grid.addEventListener('input', refresh);
+        body.addEventListener('input', refresh);
         refresh();
-        showBuilds(fields, batch.ingredients, 'Planned preferment builds');
+        showBuilds(fields, batch.ingredients, 'Planned preferment builds', false);
       }
       showEditor('bake');
     }
@@ -511,8 +670,7 @@
     function readBatch({ batch, weightInputs }) {
       if (!batch) return null;
       const ingredients = batch.ingredients.map((item, index) => ({
-        name: item.name,
-        grams: weightInputs[index].valueAsNumber
+        name: item.name, grams: weightInputs[index].valueAsNumber
       }));
       if (ingredients.some(item => !Number.isFinite(item.grams) || item.grams < 0) ||
           !validWeight(sumWeights(ingredients))) {
@@ -522,38 +680,25 @@
       return { ...batch, ingredients, ...(planned_builds.length ? { planned_builds } : {}) };
     }
 
-    async function softDelete({ kind, id, question, success, afterDelete, report = status }) {
+    function softDelete({ kind, id, question, success, afterDelete, report = status }) {
       if (busy || !session || draft || !window.confirm(question)) return;
-      busy = true;
-      updateControls();
-      try {
+      void runBusy(async () => {
         check(await db.rpc('breadlab_soft_delete', { p_kind: kind, p_id: String(id) }));
+        if (afterDelete) {
+          afterDelete();
+          status(success);
+          return;
+        }
         try {
-          if (afterDelete) {
-            afterDelete();
-            status(success);
-          } else {
-            await loadLibrary(success);
-          }
+          await loadLibrary(success);
         } catch {
           clearLibrary();
           status(`${success} Click Reload Library to refresh.`);
         }
-      } catch (error) {
-        report(`Could not confirm the deletion: ${errorText(error)}`);
-      } finally {
-        busy = false;
-        updateControls();
-      }
+      }, text => report(`Could not confirm the deletion: ${text}`));
     }
 
-    function deleteButton(parent, label, options) {
-      const node = button(parent, label, () => softDelete(options), true);
-      node.classList.add('danger');
-      return node;
-    }
-
-    async function toJpeg(file) {
+    async function toJpeg(file, longestSide = 1600) {
       if (file.size > 30_000_000) throw new Error('Choose a photo under 30 MB.');
       const url = URL.createObjectURL(file);
       try {
@@ -564,7 +709,7 @@
           image.src = url;
         });
         if (!image.naturalWidth || !image.naturalHeight) throw new Error('Could not read the image.');
-        const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+        const scale = Math.min(1, longestSide / Math.max(image.naturalWidth, image.naturalHeight));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
         canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -583,6 +728,102 @@
       }
     }
 
+    function addRecipeHeader(card, recipe, userId) {
+      const header = add(card, 'header', '', 'recipe-header');
+      const titleBlock = add(header, 'div');
+      add(titleBlock, 'h2', recipe.name);
+      const actions = add(titleBlock, 'div', '', 'actions');
+      const message = add(titleBlock, 'div', '', 'hint');
+      message.setAttribute('role', 'status');
+      const picker = add(titleBlock, 'input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.hidden = true;
+
+      const bucket = db.storage.from(coverBucket);
+      const pathFor = id => `${userId}/${recipe.id}/${id}.jpg`;
+      const current = () => header.isConnected && session?.user.id === userId;
+      let image = null;
+      let imageUrl = null;
+
+      function paint(blob) {
+        image?.remove();
+        releasePhoto(imageUrl);
+        image = null;
+        imageUrl = null;
+        header.classList.toggle('has-cover', Boolean(blob));
+        if (!blob) return;
+        imageUrl = recordPhoto(blob);
+        image = add(header, 'img', '', 'cover');
+        image.alt = `Loaf photo for ${recipe.name}`;
+        image.src = imageUrl;
+      }
+
+      const choose = button(actions, 'Add Loaf Photo', () => picker.click(), true);
+      const remove = dangerButton(actions, 'Remove Loaf Photo', () => {
+        if (!current() || busy || draft || !recipe.loaf_photo_id ||
+            !window.confirm('Remove the loaf photo from this recipe header?')) return;
+
+        message.textContent = 'Removing loaf photo…';
+        void runBusy(async () => {
+          check(await db.rpc('breadlab_set_loaf_photo', {
+            p_recipe_id: String(recipe.id), p_photo_id: null
+          }));
+          recipe.loaf_photo_id = null;
+          paint(null);
+          syncButtons();
+          message.textContent = 'Loaf photo removed.';
+          choose.focus();
+        }, text => { message.textContent = `Could not confirm removal: ${text}`; });
+      });
+
+      function syncButtons() {
+        choose.textContent = recipe.loaf_photo_id ? 'Change Loaf Photo' : 'Add Loaf Photo';
+        remove.hidden = !recipe.loaf_photo_id;
+      }
+      syncButtons();
+
+      picker.addEventListener('change', () => {
+        const file = picker.files?.[0];
+        picker.value = '';
+        if (!file || !current() || busy || draft) return;
+
+        message.textContent = 'Preparing loaf photo…';
+        void runBusy(async () => {
+          const jpeg = await toJpeg(file, 640);
+          const id = crypto.randomUUID();
+          message.textContent = 'Uploading loaf photo…';
+          check(await bucket.upload(pathFor(id), jpeg, {
+            contentType: 'image/jpeg', upsert: false
+          }));
+          check(await db.rpc('breadlab_set_loaf_photo', {
+            p_recipe_id: String(recipe.id), p_photo_id: id
+          }));
+          recipe.loaf_photo_id = id;
+          paint(jpeg);
+          syncButtons();
+          message.textContent = 'Loaf photo saved.';
+        }, text => {
+          message.textContent = `Could not confirm the loaf photo update: ${text}`;
+        });
+      });
+
+      async function loadCover() {
+        const id = recipe.loaf_photo_id;
+        if (!id || !current()) return;
+        try {
+          const blob = check(await bucket.download(pathFor(id)));
+          if (current() && recipe.loaf_photo_id === id) paint(blob);
+        } catch {
+          if (current() && recipe.loaf_photo_id === id && !busy) {
+            message.textContent = 'Could not load the loaf photo. Try Reload Library.';
+          }
+        }
+      }
+
+      return loadCover;
+    }
+
     function addPhotoSection(parent, bake, userId) {
       if (bake.photo_deleted_at) {
         add(parent, 'p', 'Crumb photo removed.', 'hint');
@@ -594,9 +835,10 @@
       const panel = add(details, 'div');
       const folder = `${userId}/${bake.id}`;
       const path = `${folder}/crumb.jpg`;
-      const isCurrent = () => panel.isConnected && session?.user.id === userId;
+      const bucket = db.storage.from('bake-photos');
+      const current = () => panel.isConnected && session?.user.id === userId;
 
-      function removePhotoNotice() {
+      function removeNotice() {
         const notice = document.createElement('p');
         notice.className = 'hint';
         notice.textContent = 'Crumb photo removed.';
@@ -606,26 +848,24 @@
       }
 
       function showPhoto(blob) {
-        if (!isCurrent()) return;
-        const url = URL.createObjectURL(blob);
-        photoUrls.add(url);
+        if (!current()) return;
+        const url = recordPhoto(blob);
         panel.replaceChildren();
         const image = add(panel, 'img', '', 'photo');
         image.alt = 'Crumb photo for this bake';
         image.src = url;
         const message = add(panel, 'p');
         message.setAttribute('role', 'status');
-        deleteButton(panel, 'Delete Photo', {
-          kind: 'photo',
-          id: bake.id,
+        dangerButton(panel, 'Delete Photo', () => softDelete({
+          kind: 'photo', id: bake.id,
           question: 'Delete this crumb photo from Bread Lab? The bake and its notes will stay visible.',
           success: 'Photo hidden. The bake is unchanged.',
           report: text => { message.textContent = text; },
           afterDelete: () => {
             releasePhoto(url);
-            removePhotoNotice().focus();
+            removeNotice().focus();
           }
-        });
+        }));
       }
 
       async function photoWasDeleted() {
@@ -635,21 +875,21 @@
       }
 
       async function loadPhoto() {
-        if (!isCurrent()) return;
+        if (!current()) return;
         panel.replaceChildren();
         const message = add(panel, 'p', 'Checking for a photo…');
         message.setAttribute('role', 'status');
-        const bucket = db.storage.from('bake-photos');
+
         try {
           const deleted = await photoWasDeleted();
-          if (!isCurrent()) return;
+          if (!current()) return;
           if (deleted) {
-            removePhotoNotice();
+            removeNotice();
             return;
           }
 
           const files = check(await bucket.list(folder, { limit: 10, search: 'crumb.jpg' }));
-          if (!isCurrent()) return;
+          if (!current()) return;
           if (files.some(file => file.name === 'crumb.jpg')) {
             showPhoto(check(await bucket.download(path)));
             return;
@@ -663,8 +903,9 @@
           const outcome = add(panel, 'p');
           outcome.setAttribute('role', 'status');
           const recheck = button(actions, 'Check for Saved Photo', loadPhoto);
+
           const upload = button(actions, 'Upload Photo', async () => {
-            if (!isCurrent()) return;
+            if (!current()) return;
             const file = input.files?.[0];
             if (!file) {
               outcome.textContent = 'Choose a photo first.';
@@ -674,11 +915,11 @@
             outcome.textContent = 'Preparing photo…';
             try {
               const jpeg = await toJpeg(file);
-              if (!isCurrent()) return;
-              const deleted = await photoWasDeleted();
-              if (!isCurrent()) return;
-              if (deleted) {
-                removePhotoNotice();
+              if (!current()) return;
+              const flag = await photoWasDeleted();
+              if (!current()) return;
+              if (flag) {
+                removeNotice();
                 return;
               }
               outcome.textContent = 'Uploading…';
@@ -691,7 +932,7 @@
             }
           });
         } catch (error) {
-          if (!isCurrent()) return;
+          if (!current()) return;
           message.textContent = `Could not load the photo: ${errorText(error)}`;
           button(panel, 'Try Again', loadPhoto);
         }
@@ -720,10 +961,10 @@
         const details = add(item, 'details');
         add(details, 'summary', 'Batch weights — what you used');
         add(details, 'p', targetLine(batch));
-        listWeights(details, batch.ingredients);
+        showWeights(details, batch.ingredients, 'Logged batch weights');
         add(details, 'p', `Actual ingredient total: ${grams(sumWeights(batch.ingredients))}.`);
         if (Array.isArray(batch.planned_builds)) {
-          showBuilds(details, batch.planned_builds, 'Planned preferment builds');
+          showBuilds(details, batch.planned_builds, 'Planned preferment builds', false);
         }
       }
 
@@ -740,7 +981,7 @@
       status('Loading your recipes…');
       const userId = session.user.id;
       const data = check(await db.from('recipes').select(`
-        id, name,
+        id, name, loaf_photo_id,
         revision_numbers:recipe_revisions (version),
         visible_revisions:recipe_revisions (
           id, version, ingredients, method, change_note, bake_entries (${bakeColumns})
@@ -753,33 +994,38 @@
         .order('name'));
 
       const cards = document.createDocumentFragment();
+      const covers = [];
       for (const recipe of data) {
         const card = add(cards, 'article');
-        add(card, 'h2', recipe.name);
+        const loadCover = addRecipeHeader(card, recipe, userId);
+        if (recipe.loaf_photo_id) covers.push(loadCover);
+
         const revisions = [...recipe.visible_revisions].sort((a, b) => b.version - a.version);
-        const latestVisible = revisions[0] || null;
-        const highestVersion = recipe.revision_numbers[0]?.version;
+        const latest = revisions[0] || null;
+        const highest = recipe.revision_numbers[0]?.version;
         const actions = add(card, 'div', '', 'actions');
 
-        if (Number.isInteger(highestVersion)) {
+        if (Number.isInteger(highest)) {
           button(actions, 'New Revision', event =>
-            openRecipe(event.currentTarget, recipe, latestVisible, highestVersion), true);
+            openRecipe(event.currentTarget, recipe, latest, highest), true);
         }
-        deleteButton(actions, 'Delete Recipe', {
+        dangerButton(actions, 'Delete Recipe', () => softDelete({
           kind: 'recipe', id: recipe.id,
-          question: `Delete “${recipe.name}” from Bread Lab? All its versions, bakes, and photos will be hidden.`,
+          question: `Delete “${recipe.name}” from Bread Lab? Its versions, bakes, and photos will be hidden.`,
           success: `“${recipe.name}” and its versions are now hidden.`
-        });
+        }));
 
-        if (!latestVisible) add(card, 'p', 'No visible versions.');
+        if (!latest) add(card, 'p', 'No visible versions.');
 
         for (const revision of revisions) {
           const entry = add(card, 'details', '', 'revision');
-          entry.open = revision === latestVisible;
+          entry.open = revision === latest;
           add(entry, 'summary', `V${revision.version}${revision.change_note ? ' — ' + revision.change_note : ''}`);
+
           showBuilds(entry, revision.ingredients);
           add(entry, 'h4', 'Final Dough');
-          listWeights(entry, revision.ingredients);
+          showWeights(entry, revision.ingredients, 'Final-dough weights');
+
           const list = document.createElement('div');
           addCalculator(entry, recipe, revision, list);
           add(entry, 'p', revision.method, 'text');
@@ -795,11 +1041,11 @@
           for (const bake of revision.bake_entries) insertBake(list, bake, userId);
 
           const footer = add(entry, 'div', '', 'divider');
-          deleteButton(footer, `Delete V${revision.version}`, {
+          dangerButton(footer, `Delete V${revision.version}`, () => softDelete({
             kind: 'version', id: revision.id,
-            question: `Delete “${recipe.name}” V${revision.version}? Its bakes and photos will be hidden. Other versions will stay visible.`,
+            question: `Delete “${recipe.name}” V${revision.version}? Its bakes and crumb photos will be hidden. Other versions will stay visible.`,
             success: `“${recipe.name}” V${revision.version} is now hidden.`
-          });
+          }));
         }
       }
 
@@ -809,19 +1055,13 @@
       status(successMessage || (data.length
         ? 'Your recipe library'
         : 'No visible recipes. Click New Recipe to add one.'));
-    }
 
-    async function runBusy(task, report = status) {
-      busy = true;
-      updateControls();
-      try {
-        await task();
-      } catch (error) {
-        report(errorText(error));
-      } finally {
-        busy = false;
-        updateControls();
+      // Load photos in the background without delaying the recipe library.
+      let next = 0;
+      async function loadCovers() {
+        while (next < covers.length) await covers[next++]();
       }
+      for (let n = 0; n < Math.min(3, covers.length); n++) void loadCovers();
     }
 
     $('login').addEventListener('submit', event => {
@@ -834,7 +1074,7 @@
         }));
         $('password').value = '';
         setSession(data.session);
-        await loadLibrary();
+        if (session) await loadLibrary();
       });
     });
 
@@ -849,10 +1089,12 @@
     $('reload').addEventListener('click', () => {
       if (!busy && session && !draft) void runBusy(() => loadLibrary());
     });
-
     $('new-recipe').addEventListener('click', event => openRecipe(event.currentTarget));
     $('add-build').addEventListener('click', () => {
       if (!busy && draft?.kind === 'recipe') addBuildEditor();
+    });
+    $('add-ingredient').addEventListener('click', () => {
+      if (!busy && draft?.kind === 'recipe') addIngredientRow(null, true);
     });
     $('cancel-recipe').addEventListener('click', () => closeEditor(true));
     $('cancel-bake').addEventListener('click', () => closeEditor(true));
@@ -882,7 +1124,7 @@
 
         const saved = recipe
           ? (Number.isInteger(data) ? `Saved ${name} as V${data}.` : `Saved a new revision of ${name}.`)
-          : `Saved ${name} as V1.`;
+          : `Saved ${name} as V1. Use Add Loaf Photo on its recipe card if you like.`;
         closeEditor();
         try { await loadLibrary(saved); }
         catch { status(`${saved} Click Reload Library to see it.`); }
@@ -915,7 +1157,7 @@
             photo.querySelector('summary').focus();
           }
           item.scrollIntoView({ block: 'nearest' });
-          status(`${snapshot ? 'Batch' : 'Bake'} saved for ${recipe.name} V${revision.version}. Add a photo if you like.`);
+          status(`${snapshot ? 'Batch' : 'Bake'} saved for ${recipe.name} V${revision.version}. Add a crumb photo if you like.`);
         } catch {
           status('Bake saved. Click Reload Library to see it.');
         }
@@ -934,7 +1176,6 @@
       }
       if (!window.supabase) throw new Error('Could not load Supabase. Refresh the page to try again.');
       db = window.supabase.createClient(projectUrl, publishableKey);
-
       await runBusy(async () => {
         const data = check(await db.auth.getSession());
         setSession(data.session);
