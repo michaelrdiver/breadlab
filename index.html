@@ -5,15 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
   <style>
-    body { font: 1rem/1.5 system-ui; max-width: 40rem; margin: auto;
-           padding: 1.25rem; background: #faf5eb; color: #302319; }
-    label { display: block; margin-bottom: .75rem; }
-    input, button { font: inherit; padding: .5rem; }
-    input { display: block; width: 100%; box-sizing: border-box; }
-    fieldset { border: 0; padding: 0; margin: 0; }
-    article { background: white; padding: 1rem; margin: 1rem 0;
-              border: 1px solid #ddd1bf; border-radius: .75rem; }
+    body {
+      font: 1rem/1.5 system-ui, sans-serif;
+      max-width: 40rem;
+      margin: auto;
+      padding: 1.25rem;
+      background: #faf5eb;
+      color: #302319;
+    }
+
+    label {
+      display: block;
+      margin-bottom: .75rem;
+    }
+
+    input, textarea, button {
+      font: inherit;
+      padding: .5rem;
+    }
+
+    input, textarea {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0;
+    }
+
+    article, #new-recipe {
+      background: white;
+      padding: 1rem;
+      margin: 1rem 0;
+      border: 1px solid #ddd1bf;
+      border-radius: .75rem;
+    }
+
+    #new-recipe form { margin-top: .75rem; }
+    summary { cursor: pointer; }
     .method { white-space: pre-wrap; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
@@ -34,10 +68,30 @@
   </form>
 
   <button id="logout" type="button" hidden>Sign out</button>
+
+  <details id="new-recipe" hidden>
+    <summary>New Recipe</summary>
+    <form id="recipe-form">
+      <label>Recipe name
+        <input id="recipe-name" required>
+      </label>
+      <label>Ingredients — one per line, name followed by grams
+        <textarea id="recipe-ingredients" rows="6" required
+                  placeholder="Bread flour, 500&#10;Water, 350&#10;Salt, 10"></textarea>
+      </label>
+      <label>Method
+        <textarea id="recipe-method" rows="5" required></textarea>
+      </label>
+      <button id="save-recipe" type="submit">Save as V1</button>
+      <p id="recipe-message" role="status"></p>
+    </form>
+  </details>
+
   <main id="recipes"></main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
+    // Replace these two values with the ones from your Supabase project.
     const projectUrl = 'https://vsmdechkoxrcsjovpqkn.supabase.co';
     const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
 
@@ -52,25 +106,35 @@
       return node;
     }
 
+    function showError(error) {
+      $('status').textContent = error.message || 'Something went wrong.';
+    }
+
     async function showLibrary(session) {
       $('recipes').replaceChildren();
       $('login').hidden = Boolean(session);
       $('logout').hidden = !session;
+      $('new-recipe').hidden = !session;
 
       if (!session) {
+        $('recipe-form').reset();
+        $('new-recipe').open = false;
+        $('recipe-message').textContent = '';
         $('status').textContent = 'Sign in to view your recipes.';
         return;
       }
 
       $('status').textContent = 'Loading your recipes…';
+
       const { data, error } = await db.from('recipes')
         .select('name, recipe_revisions(version, ingredients, method, change_note)')
         .order('name');
 
       if (error) throw error;
+
       $('status').textContent = data.length
         ? 'Your recipe library'
-        : 'Signed in, but no recipes were found for this account.';
+        : 'No recipes yet. Open New Recipe to add one.';
 
       for (const recipe of data) {
         const card = add($('recipes'), 'article', '');
@@ -79,27 +143,28 @@
         const revisions = [...recipe.recipe_revisions]
           .sort((a, b) => b.version - a.version);
 
-        if (!revisions.length) add(card, 'p', 'No revisions saved yet.');
+        if (!revisions.length) {
+          add(card, 'p', 'No revisions saved yet.');
+        }
 
         for (const revision of revisions) {
           const entry = add(card, 'details', '');
           entry.open = revision === revisions[0];
           add(entry, 'summary', `V${revision.version} — ${revision.change_note}`);
+
           const list = add(entry, 'ul', '');
           for (const item of revision.ingredients) {
             add(list, 'li', `${item.name}: ${item.grams} g`);
           }
+
           add(entry, 'p', revision.method, 'method');
         }
       }
     }
 
-    function showError(error) {
-      $('status').textContent = error.message || 'Something went wrong.';
-    }
-
     $('login').addEventListener('submit', async event => {
       event.preventDefault();
+
       const email = $('email').value.trim();
       const password = $('password').value;
       $('fields').disabled = true;
@@ -110,6 +175,7 @@
           email, password
         });
         if (error) throw error;
+
         $('password').value = '';
         await showLibrary(data.session);
       } catch (error) {
@@ -121,6 +187,8 @@
 
     $('logout').addEventListener('click', async () => {
       $('logout').disabled = true;
+      $('save-recipe').disabled = true;
+
       try {
         const { error } = await db.auth.signOut({ scope: 'local' });
         if (error) throw error;
@@ -129,26 +197,113 @@
         showError(error);
       } finally {
         $('logout').disabled = false;
+        $('save-recipe').disabled = false;
+      }
+    });
+
+    $('recipe-form').addEventListener('submit', async event => {
+      event.preventDefault();
+
+      const form = $('recipe-form');
+      const button = $('save-recipe');
+      const message = $('recipe-message');
+
+      if (button.disabled) return;
+
+      const name = $('recipe-name').value.trim();
+      const method = $('recipe-method').value.trim();
+      const lines = $('recipe-ingredients').value.split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      if (!name || !method || !lines.length) {
+        message.textContent = 'Enter a recipe name, ingredients, and method.';
+        return;
+      }
+
+      const ingredients = [];
+
+      for (const line of lines) {
+        const comma = line.lastIndexOf(',');
+        const ingredientName = line.slice(0, comma).trim();
+        const amount = line.slice(comma + 1).trim();
+        const grams = Number(amount);
+
+        if (comma < 1 || !ingredientName ||
+            !/^\d+(?:\.\d+)?$/.test(amount) ||
+            !Number.isFinite(grams) || grams <= 0) {
+          message.textContent = `Check "${line}". Use a format like Salt, 10.`;
+          return;
+        }
+
+        ingredients.push({ name: ingredientName, grams });
+      }
+
+      button.disabled = true;
+      $('logout').disabled = true;
+      message.textContent = 'Saving…';
+
+      try {
+        const { data: { session }, error: sessionError } =
+          await db.auth.getSession();
+
+        if (sessionError) throw sessionError;
+        if (!session) throw new Error('Your session expired. Refresh and sign in again.');
+
+        const { error } = await db.rpc('create_recipe_v1', {
+          p_name: name,
+          p_ingredients: ingredients,
+          p_method: method
+        });
+        if (error) throw error;
+
+        form.reset();
+        $('new-recipe').open = false;
+        message.textContent = '';
+
+        try {
+          await showLibrary(session);
+          $('status').textContent = `Saved ${name} as V1.`;
+        } catch {
+          $('status').textContent =
+            'Recipe saved, but the library could not reload. Refresh the page.';
+        }
+      } catch (error) {
+        message.textContent = error.message || 'Could not save the recipe.';
+      } finally {
+        button.disabled = false;
+        $('logout').disabled = false;
       }
     });
 
     async function start() {
-      if (location.hostname.endsWith('.github.io')) {
-        throw new Error('Open Bread Lab at its Netlify address to sign in.');
+      if (location.hostname.endsWith('.github.io') ||
+          location.protocol !== 'https:') {
+        throw new Error('Open Bread Lab at its HTTPS Netlify address to sign in.');
       }
+
       if (!projectUrl.startsWith('https://') ||
           !publishableKey.startsWith('sb_publishable_')) {
         throw new Error('Set the Supabase Project URL and Publishable key in index.html.');
       }
+
       if (!window.supabase) {
         throw new Error('Could not load Supabase. Refresh the page to try again.');
       }
+
       db = window.supabase.createClient(projectUrl, publishableKey);
+
       const { data, error } = await db.auth.getSession();
       if (error) throw error;
-      await showLibrary(data.session);
+
       $('fields').disabled = false;
+      await showLibrary(data.session);
     }
+
+    start().catch(showError);
+  </script>
+</body>
+</html>
 
     start().catch(showError);
   </script>
