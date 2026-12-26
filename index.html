@@ -5,30 +5,152 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
   <style>
-    body { font: 1rem/1.5 system-ui; margin: 0 auto; max-width: 40rem;
+    body { font: 1rem/1.5 system-ui; max-width: 40rem; margin: auto;
            padding: 1.25rem; background: #faf5eb; color: #302319; }
-    section { background: white; padding: 1rem; margin: 1rem 0;
+    label { display: block; margin-bottom: .75rem; }
+    input, button { font: inherit; padding: .5rem; }
+    input { display: block; width: 100%; box-sizing: border-box; }
+    fieldset { border: 0; padding: 0; margin: 0; }
+    article { background: white; padding: 1rem; margin: 1rem 0;
               border: 1px solid #ddd1bf; border-radius: .75rem; }
-    h2 { margin-top: 0; }
+    .method { white-space: pre-wrap; }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Bread Lab</h1>
-    <p>Recipe library · Dough calculator · Bake journal</p>
-  </header>
-  <main>
-    <h2>Country Sourdough <small>(sample)</small></h2>
-    <section>
-      <h2>Revision history</h2>
-      <p><strong>V1:</strong> Baseline recipe.</p>
-      <p><strong>V2:</strong> Added 15 g of water to test for a more open crumb.</p>
-    </section>
-    <section>
-      <h2>Bake trials &amp; photos</h2>
-      <p><strong>V2 · Bake #1:</strong> Stickier dough, more open crumb.</p>
-      <p>Photo captions: Whole loaf · Center slice</p>
-    </section>
-  </main>
+  <h1>Bread Lab</h1>
+  <p id="status" role="status">Starting Bread Lab…</p>
+
+  <form id="login" method="post" hidden>
+    <fieldset id="fields" disabled>
+      <label>Email
+        <input id="email" type="email" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input id="password" type="password"
+               autocomplete="current-password" required>
+      </label>
+      <button type="submit">Sign in</button>
+    </fieldset>
+  </form>
+
+  <button id="logout" type="button" hidden>Sign out</button>
+  <main id="recipes"></main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const projectUrl = 'https://vsmdechkoxrcsjovpqkn.supabase.co';
+    const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
+
+    const $ = id => document.getElementById(id);
+    let db;
+
+    function add(parent, tag, text, className) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+
+    async function showLibrary(session) {
+      $('recipes').replaceChildren();
+      $('login').hidden = Boolean(session);
+      $('logout').hidden = !session;
+
+      if (!session) {
+        $('status').textContent = 'Sign in to view your recipes.';
+        return;
+      }
+
+      $('status').textContent = 'Loading your recipes…';
+      const { data, error } = await db.from('recipes')
+        .select('name, recipe_revisions(version, ingredients, method, change_note)')
+        .order('name');
+
+      if (error) throw error;
+      $('status').textContent = data.length
+        ? 'Your recipe library'
+        : 'Signed in, but no recipes were found for this account.';
+
+      for (const recipe of data) {
+        const card = add($('recipes'), 'article', '');
+        add(card, 'h2', recipe.name);
+
+        const revisions = [...recipe.recipe_revisions]
+          .sort((a, b) => b.version - a.version);
+
+        if (!revisions.length) add(card, 'p', 'No revisions saved yet.');
+
+        for (const revision of revisions) {
+          const entry = add(card, 'details', '');
+          entry.open = revision === revisions[0];
+          add(entry, 'summary', `V${revision.version} — ${revision.change_note}`);
+          const list = add(entry, 'ul', '');
+          for (const item of revision.ingredients) {
+            add(list, 'li', `${item.name}: ${item.grams} g`);
+          }
+          add(entry, 'p', revision.method, 'method');
+        }
+      }
+    }
+
+    function showError(error) {
+      $('status').textContent = error.message || 'Something went wrong.';
+    }
+
+    $('login').addEventListener('submit', async event => {
+      event.preventDefault();
+      const email = $('email').value.trim();
+      const password = $('password').value;
+      $('fields').disabled = true;
+      $('status').textContent = 'Signing in…';
+
+      try {
+        const { data, error } = await db.auth.signInWithPassword({
+          email, password
+        });
+        if (error) throw error;
+        $('password').value = '';
+        await showLibrary(data.session);
+      } catch (error) {
+        showError(error);
+      } finally {
+        $('fields').disabled = false;
+      }
+    });
+
+    $('logout').addEventListener('click', async () => {
+      $('logout').disabled = true;
+      try {
+        const { error } = await db.auth.signOut({ scope: 'local' });
+        if (error) throw error;
+        await showLibrary(null);
+      } catch (error) {
+        showError(error);
+      } finally {
+        $('logout').disabled = false;
+      }
+    });
+
+    async function start() {
+      if (location.hostname.endsWith('.github.io')) {
+        throw new Error('Open Bread Lab at its Netlify address to sign in.');
+      }
+      if (!projectUrl.startsWith('https://') ||
+          !publishableKey.startsWith('sb_publishable_')) {
+        throw new Error('Set the Supabase Project URL and Publishable key in index.html.');
+      }
+      if (!window.supabase) {
+        throw new Error('Could not load Supabase. Refresh the page to try again.');
+      }
+      db = window.supabase.createClient(projectUrl, publishableKey);
+      const { data, error } = await db.auth.getSession();
+      if (error) throw error;
+      await showLibrary(data.session);
+      $('fields').disabled = false;
+    }
+
+    start().catch(showError);
+  </script>
 </body>
 </html>
