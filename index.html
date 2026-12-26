@@ -11,7 +11,7 @@
     const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
   </script>
 
- <style>
+   <style>
     body {
       font: 1rem/1.5 system-ui, sans-serif;
       max-width: 42rem;
@@ -38,13 +38,23 @@
       margin-top: .75rem;
       padding-top: .75rem;
     }
-    .journal {
+    .journal, .calculator {
       background: #faf5eb;
       border-radius: .5rem;
       margin-top: 1rem;
       padding: .75rem;
     }
     .journal h3 { margin-top: 0; }
+    .calculator form { margin-top: .75rem; }
+    .calculator-fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+      gap: .75rem;
+    }
+    .calculator-result:not([hidden]) {
+      border-top: 1px solid #ddd1bf;
+      margin-top: .75rem;
+    }
     summary { cursor: pointer; }
     .text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .photo { display: block; max-width: 100%; height: auto; margin-top: .75rem; }
@@ -61,8 +71,7 @@
         <input id="email" type="email" autocomplete="username" required>
       </label>
       <label>Password
-        <input id="password" type="password"
-               autocomplete="current-password" required>
+        <input id="password" type="password" autocomplete="current-password" required>
       </label>
       <button type="submit">Sign in</button>
     </fieldset>
@@ -128,6 +137,9 @@
     const $ = id => document.getElementById(id);
     const photoFilename = 'crumb.jpg';
     const maxPhotoBytes = 5_000_000;
+    const gramsFormat = new Intl.NumberFormat('en-US', {
+      maximumFractionDigits: 2
+    });
 
     let db;
     let session = null;
@@ -157,6 +169,98 @@
 
     function errorText(error) {
       return error?.message || 'Something went wrong.';
+    }
+
+    function addDoughCalculator(parent, revision) {
+      const calculator = add(parent, 'details', '', 'calculator');
+      add(calculator, 'summary', `Dough Calculator — V${revision.version}`);
+
+      const ingredients = revision.ingredients.map(item => ({
+        name: item.name,
+        grams: Number(item.grams)
+      }));
+      const originalTotal = ingredients.reduce((sum, item) => sum + item.grams, 0);
+
+      if (!Number.isFinite(originalTotal) || originalTotal <= 0 ||
+          ingredients.some(item => !Number.isFinite(item.grams) || item.grams <= 0)) {
+        add(calculator, 'p', 'Each ingredient needs a positive weight in grams to scale this version.');
+        return;
+      }
+
+      add(calculator, 'p',
+        `Original ingredient total: ${gramsFormat.format(originalTotal)} g. ` +
+        'Use the dough weight before baking, not the finished loaf weight.');
+
+      const form = add(calculator, 'form');
+      const fields = add(form, 'div', '', 'calculator-fields');
+
+      const countLabel = add(fields, 'label', 'Number of loaves');
+      const count = add(countLabel, 'input');
+      count.type = 'number';
+      count.inputMode = 'numeric';
+      count.min = '1';
+      count.step = '1';
+      count.required = true;
+      count.value = '1';
+
+      const weightLabel = add(fields, 'label', 'Dough per loaf (g)');
+      const weight = add(weightLabel, 'input');
+      weight.type = 'number';
+      weight.inputMode = 'decimal';
+      weight.min = '1';
+      weight.step = 'any';
+      weight.required = true;
+      weight.placeholder = '750';
+
+      const scale = add(form, 'button', 'Scale Ingredients');
+      scale.type = 'submit';
+
+      const message = add(calculator, 'p');
+      message.setAttribute('role', 'status');
+      message.hidden = true;
+      const result = add(calculator, 'div', '', 'calculator-result');
+      result.hidden = true;
+
+      form.addEventListener('input', () => {
+        message.hidden = true;
+        result.hidden = true;
+      });
+
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+
+        const loaves = count.valueAsNumber;
+        const perLoaf = weight.valueAsNumber;
+        const target = loaves * perLoaf;
+        const factor = target / originalTotal;
+
+        if (!Number.isSafeInteger(loaves) || loaves < 1 ||
+            !Number.isFinite(perLoaf) || perLoaf < 1 ||
+            !Number.isFinite(target) || !Number.isFinite(factor) || factor <= 0) {
+          result.hidden = true;
+          message.textContent = 'Enter a whole number of loaves and a valid dough weight per loaf.';
+          message.hidden = false;
+          return;
+        }
+
+        const loafLabel = loaves === 1 ? 'loaf' : 'loaves';
+        message.textContent =
+          `${gramsFormat.format(loaves)} ${loafLabel} × ` +
+          `${gramsFormat.format(perLoaf)} g = ${gramsFormat.format(target)} g total dough.`;
+        message.hidden = false;
+
+        result.replaceChildren();
+        add(result, 'h4', 'Scaled ingredients for the whole batch');
+        const list = add(result, 'ul');
+        for (const item of ingredients) {
+          const grams = item.grams * factor;
+          const amount = grams < 0.01 ? '<0.01' : gramsFormat.format(grams);
+          add(list, 'li', `${item.name}: ${amount} g`);
+        }
+        add(result, 'p',
+          'Weights are rounded for display. Your saved recipe is unchanged.');
+        result.hidden = false;
+      });
     }
 
     function clearPhotoUrls() {
@@ -477,15 +581,18 @@
           for (const item of revision.ingredients) {
             add(ingredients, 'li', `${item.name}: ${item.grams} g`);
           }
+
+          addDoughCalculator(entry, revision);
           add(entry, 'p', revision.method, 'text');
 
           const journal = add(entry, 'section', '', 'journal');
           add(journal, 'h3', `Bake Journal — V${revision.version}`);
+          const list = document.createElement('div');
           const log = button(journal, 'Log a Bake', event =>
             openBake(event.currentTarget, recipe, revision, list), true);
           log.setAttribute('aria-label', `Log a bake for ${recipe.name} V${revision.version}`);
 
-          const list = add(journal, 'div');
+          journal.append(list);
           if (!revision.bake_entries.length) {
             add(list, 'p', 'No bakes logged for this version yet.', 'no-bakes');
           }
