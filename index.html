@@ -4,12 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
-
- <script>
-    // SUPABASE SETTINGS — replace these two values.
-    const projectUrl = 'https://vsmdechkoxrcsjovpqkn.supabase.co';
-    const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
-  </script>
+  <script src="./supabase-config.js"></script>
 
   <style>
     body {
@@ -680,8 +675,11 @@
       if (location.protocol !== 'https:' || location.hostname.endsWith('.github.io')) {
         throw new Error('Open Bread Lab at its HTTPS Netlify address.');
       }
+      if (typeof projectUrl !== 'string' || typeof publishableKey !== 'string') {
+        throw new Error('Cannot read Supabase settings. Check that supabase-config.js is beside index.html and defines projectUrl and publishableKey.');
+      }
       if (!projectUrl.startsWith('https://') || !publishableKey.startsWith('sb_publishable_')) {
-        throw new Error('Set the Supabase Project URL and publishable key at the top of index.html.');
+        throw new Error('Set your Supabase Project URL and publishable key in supabase-config.js.');
       }
       if (!window.supabase) throw new Error('Could not load Supabase. Refresh the page to try again.');
       db = window.supabase.createClient(projectUrl, publishableKey);
@@ -701,8 +699,3 @@
 </body>
 </html>
 
-
-    start().catch(error => status(errorText(error)));
-  </script>
-</body>
-</html>
