@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
+
+  <script>
+    // SUPABASE SETTINGS — replace these two values.
+    const projectUrl = 'https://vsmdechkoxrcsjovpqkn.supabase.co';
+    const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
+  </script>
+
   <style>
     body {
       font: 1rem/1.5 system-ui, sans-serif;
@@ -14,29 +21,13 @@
       color: #302319;
     }
 
-    label {
-      display: block;
-      margin-bottom: .75rem;
-    }
+    label { display: block; margin-bottom: .75rem; }
+    input, textarea, button { font: inherit; padding: .5rem; }
+    input, textarea { display: block; width: 100%; box-sizing: border-box; }
+    textarea { resize: vertical; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 
-    input, textarea, button {
-      font: inherit;
-      padding: .5rem;
-    }
-
-    input, textarea {
-      display: block;
-      width: 100%;
-      box-sizing: border-box;
-    }
-
-    fieldset {
-      border: 0;
-      padding: 0;
-      margin: 0;
-    }
-
-    article, #new-recipe {
+    article, #editor {
       background: white;
       padding: 1rem;
       margin: 1rem 0;
@@ -44,7 +35,9 @@
       border-radius: .75rem;
     }
 
-    #new-recipe form { margin-top: .75rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    article button { margin-bottom: .75rem; }
+    details + details { margin-top: .5rem; }
     summary { cursor: pointer; }
     .method { white-space: pre-wrap; }
     [hidden] { display: none !important; }
@@ -55,7 +48,7 @@
   <p id="status" role="status">Starting Bread Lab…</p>
 
   <form id="login" method="post" hidden>
-    <fieldset id="fields" disabled>
+    <fieldset id="login-fields" disabled>
       <label>Email
         <input id="email" type="email" autocomplete="username" required>
       </label>
@@ -67,77 +60,151 @@
     </fieldset>
   </form>
 
-  <button id="logout" type="button" hidden>Sign out</button>
+  <div id="library-actions" class="actions" hidden>
+    <button id="new-recipe" type="button">New Recipe</button>
+    <button id="reload" type="button">Reload Library</button>
+    <button id="logout" type="button">Sign out</button>
+  </div>
 
-  <details id="new-recipe" hidden>
-    <summary>New Recipe</summary>
-    <form id="recipe-form">
-      <label>Recipe name
-        <input id="recipe-name" required>
-      </label>
-      <label>Ingredients — one per line, name followed by grams
-        <textarea id="recipe-ingredients" rows="6" required
-                  placeholder="Bread flour, 500&#10;Water, 350&#10;Salt, 10"></textarea>
-      </label>
-      <label>Method
-        <textarea id="recipe-method" rows="5" required></textarea>
-      </label>
-      <button id="save-recipe" type="submit">Save as V1</button>
-      <p id="recipe-message" role="status"></p>
+  <section id="editor" aria-labelledby="editor-title" hidden>
+    <h2 id="editor-title" tabindex="-1">New Recipe</h2>
+    <form id="recipe-form" method="post">
+      <fieldset id="recipe-fields" disabled>
+        <label id="name-field">Recipe name
+          <input id="recipe-name" required>
+        </label>
+        <label>Ingredients — one per line, name followed by grams
+          <textarea id="ingredients" rows="6" required
+                    placeholder="Bread flour, 500&#10;Water, 350&#10;Salt, 10"></textarea>
+        </label>
+        <label>Method
+          <textarea id="method" rows="5" required></textarea>
+        </label>
+        <label id="note-field" hidden>What changed?
+          <textarea id="change-note" rows="3"
+                    placeholder="Increased water from 350 g to 375 g"></textarea>
+        </label>
+        <div class="actions">
+          <button id="save-recipe" type="submit">Save as V1</button>
+          <button id="cancel" type="button">Cancel</button>
+        </div>
+      </fieldset>
+      <p id="editor-message" role="status"></p>
     </form>
-  </details>
+  </section>
 
-  <main id="recipes"></main>
+  <main id="recipes" aria-label="Recipe library"></main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
-    // Replace these two values with the ones from your Supabase project.
-    const projectUrl = 'https://vsmdechkoxrcsjovpqkn.supabase.co';
-    const publishableKey = 'sb_publishable_g8TBX-Q1jIFKHx8q8uS-Rg_8QKyHEt9';
-
     const $ = id => document.getElementById(id);
     let db;
+    let session = null;
+    let busy = false;
+    let draft = null;
 
     function add(parent, tag, text, className) {
       const node = document.createElement(tag);
-      if (className) node.className = className;
       node.textContent = text;
+      if (className) node.className = className;
       parent.append(node);
       return node;
     }
 
-    function showError(error) {
-      $('status').textContent = error.message || 'Something went wrong.';
+    function setStatus(text) {
+      $('status').textContent = text;
     }
 
-    async function showLibrary(session) {
-      $('recipes').replaceChildren();
-      $('login').hidden = Boolean(session);
-      $('logout').hidden = !session;
-      $('new-recipe').hidden = !session;
+    function errorText(error) {
+      return error?.message || 'Something went wrong.';
+    }
 
-      if (!session) {
-        $('recipe-form').reset();
-        $('new-recipe').open = false;
-        $('recipe-message').textContent = '';
-        $('status').textContent = 'Sign in to view your recipes.';
-        return;
+    function updateControls() {
+      $('login-fields').disabled = busy || !db;
+      $('recipe-fields').disabled = busy || !session;
+      $('logout').disabled = busy;
+      $('reload').disabled = busy;
+      $('new-recipe').disabled = busy || Boolean(draft);
+      for (const button of $('recipes').querySelectorAll('button')) {
+        button.disabled = busy || Boolean(draft);
+      }
+    }
+
+    function setBusy(value) {
+      busy = value;
+      updateControls();
+    }
+
+    function closeEditor(restoreFocus = false) {
+      const opener = draft?.opener;
+      draft = null;
+      $('recipe-form').reset();
+      $('editor-message').textContent = '';
+      $('editor').hidden = true;
+      updateControls();
+      if (restoreFocus && opener?.isConnected) opener.focus();
+    }
+
+    function openEditor(opener, recipe = null, base = null) {
+      if (busy || !session || draft) return;
+
+      $('recipe-form').reset();
+      $('editor-message').textContent = '';
+      draft = { opener, recipe, base };
+
+      const isRevision = Boolean(base);
+      $('name-field').hidden = isRevision;
+      $('recipe-name').disabled = isRevision;
+      $('note-field').hidden = !isRevision;
+      $('change-note').disabled = !isRevision;
+      $('change-note').required = isRevision;
+
+      if (isRevision) {
+        $('editor-title').textContent = `${recipe.name} — New Revision`;
+        $('ingredients').value = base.ingredients
+          .map(item => `${item.name}, ${item.grams}`).join('\n');
+        $('method').value = base.method;
+        $('save-recipe').textContent = `Save as V${base.version + 1}`;
+        $('editor-message').textContent =
+          `Copied from V${base.version}. The original will stay unchanged.`;
+      } else {
+        $('editor-title').textContent = 'New Recipe';
+        $('save-recipe').textContent = 'Save as V1';
       }
 
-      $('status').textContent = 'Loading your recipes…';
+      $('editor').hidden = false;
+      updateControls();
+      $('editor-title').focus();
+      $('editor').scrollIntoView({ block: 'start' });
+    }
+
+    function setSession(nextSession) {
+      session = nextSession;
+      $('login').hidden = Boolean(session);
+      $('library-actions').hidden = !session;
+
+      if (!session) {
+        closeEditor();
+        $('recipes').replaceChildren();
+        setStatus('Sign in to view your recipes.');
+      }
+
+      updateControls();
+    }
+
+    async function loadLibrary(successMessage = '') {
+      setStatus('Loading your recipes…');
 
       const { data, error } = await db.from('recipes')
-        .select('name, recipe_revisions(version, ingredients, method, change_note)')
+        .select('id, name, recipe_revisions(version, ingredients, method, change_note)')
         .order('name');
 
       if (error) throw error;
 
-      $('status').textContent = data.length
-        ? 'Your recipe library'
-        : 'No recipes yet. Open New Recipe to add one.';
+      const cards = document.createDocumentFragment();
 
       for (const recipe of data) {
-        const card = add($('recipes'), 'article', '');
+        const card = add(cards, 'article', '');
         add(card, 'h2', recipe.name);
 
         const revisions = [...recipe.recipe_revisions]
@@ -145,11 +212,17 @@
 
         if (!revisions.length) {
           add(card, 'p', 'No revisions saved yet.');
+          continue;
         }
+
+        const latest = revisions[0];
+        const revise = add(card, 'button', 'New Revision');
+        revise.type = 'button';
+        revise.addEventListener('click', () => openEditor(revise, recipe, latest));
 
         for (const revision of revisions) {
           const entry = add(card, 'details', '');
-          entry.open = revision === revisions[0];
+          entry.open = revision === latest;
           add(entry, 'summary', `V${revision.version} — ${revision.change_note}`);
 
           const list = add(entry, 'ul', '');
@@ -160,131 +233,158 @@
           add(entry, 'p', revision.method, 'method');
         }
       }
+
+      $('recipes').replaceChildren(cards);
+      updateControls();
+      setStatus(successMessage || (data.length
+        ? 'Your recipe library'
+        : 'No recipes yet. Click New Recipe to add one.'));
+    }
+
+    function readIngredients() {
+      const lines = $('ingredients').value.split(/\r?\n/)
+        .map(line => line.trim()).filter(Boolean);
+
+      if (!lines.length) throw new Error('Enter at least one ingredient.');
+
+      return lines.map(line => {
+        const comma = line.lastIndexOf(',');
+        const name = line.slice(0, comma).trim();
+        const amount = line.slice(comma + 1).trim();
+        const grams = Number(amount);
+
+        if (comma < 1 || !name ||
+            !/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(amount) ||
+            !Number.isFinite(grams) || grams <= 0) {
+          throw new Error(`Check "${line}". Use a format like Salt, 10.`);
+        }
+
+        return { name, grams };
+      });
     }
 
     $('login').addEventListener('submit', async event => {
       event.preventDefault();
+      if (busy || !db) return;
 
-      const email = $('email').value.trim();
-      const password = $('password').value;
-      $('fields').disabled = true;
-      $('status').textContent = 'Signing in…';
+      setBusy(true);
+      setStatus('Signing in…');
 
       try {
         const { data, error } = await db.auth.signInWithPassword({
-          email, password
+          email: $('email').value.trim(),
+          password: $('password').value
         });
         if (error) throw error;
 
         $('password').value = '';
-        await showLibrary(data.session);
+        setSession(data.session);
+        await loadLibrary();
       } catch (error) {
-        showError(error);
+        setStatus(errorText(error));
       } finally {
-        $('fields').disabled = false;
+        setBusy(false);
       }
     });
 
     $('logout').addEventListener('click', async () => {
-      $('logout').disabled = true;
-      $('save-recipe').disabled = true;
+      if (busy) return;
+      setBusy(true);
 
       try {
         const { error } = await db.auth.signOut({ scope: 'local' });
         if (error) throw error;
-        await showLibrary(null);
+        setSession(null);
       } catch (error) {
-        showError(error);
+        setStatus(errorText(error));
       } finally {
-        $('logout').disabled = false;
-        $('save-recipe').disabled = false;
+        setBusy(false);
       }
     });
 
+    $('reload').addEventListener('click', async () => {
+      if (busy || !session) return;
+      setBusy(true);
+
+      try {
+        await loadLibrary();
+      } catch (error) {
+        setStatus(errorText(error));
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    $('new-recipe').addEventListener('click', event => {
+      openEditor(event.currentTarget);
+    });
+
+    $('cancel').addEventListener('click', () => closeEditor(true));
+
     $('recipe-form').addEventListener('submit', async event => {
       event.preventDefault();
+      if (busy || !session || !draft) return;
 
-      const form = $('recipe-form');
-      const button = $('save-recipe');
-      const message = $('recipe-message');
+      const { recipe, base } = draft;
+      const name = recipe ? recipe.name : $('recipe-name').value.trim();
+      const method = $('method').value.trim();
+      const note = $('change-note').value.trim();
+      const message = $('editor-message');
+      let ingredients;
 
-      if (button.disabled) return;
-
-      const name = $('recipe-name').value.trim();
-      const method = $('recipe-method').value.trim();
-      const lines = $('recipe-ingredients').value.split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(Boolean);
-
-      if (!name || !method || !lines.length) {
-        message.textContent = 'Enter a recipe name, ingredients, and method.';
+      try {
+        if (!name || !method) throw new Error('Enter a recipe name and method.');
+        if (base && !note) throw new Error('Enter a note about what changed.');
+        ingredients = readIngredients();
+      } catch (error) {
+        message.textContent = errorText(error);
         return;
       }
 
-      const ingredients = [];
-
-      for (const line of lines) {
-        const comma = line.lastIndexOf(',');
-        const ingredientName = line.slice(0, comma).trim();
-        const amount = line.slice(comma + 1).trim();
-        const grams = Number(amount);
-
-        if (comma < 1 || !ingredientName ||
-            !/^\d+(?:\.\d+)?$/.test(amount) ||
-            !Number.isFinite(grams) || grams <= 0) {
-          message.textContent = `Check "${line}". Use a format like Salt, 10.`;
-          return;
-        }
-
-        ingredients.push({ name: ingredientName, grams });
-      }
-
-      button.disabled = true;
-      $('logout').disabled = true;
+      setBusy(true);
       message.textContent = 'Saving…';
 
       try {
-        const { data: { session }, error: sessionError } =
-          await db.auth.getSession();
+        const { data, error } = base
+          ? await db.rpc('create_recipe_revision', {
+              p_recipe_id: recipe.id,
+              p_base_version: base.version,
+              p_ingredients: ingredients,
+              p_method: method,
+              p_change_note: note
+            })
+          : await db.rpc('create_recipe_v1', {
+              p_name: name,
+              p_ingredients: ingredients,
+              p_method: method
+            });
 
-        if (sessionError) throw sessionError;
-        if (!session) throw new Error('Your session expired. Refresh and sign in again.');
-
-        const { error } = await db.rpc('create_recipe_v1', {
-          p_name: name,
-          p_ingredients: ingredients,
-          p_method: method
-        });
         if (error) throw error;
 
-        form.reset();
-        $('new-recipe').open = false;
-        message.textContent = '';
+        const version = base ? data : 1;
+        closeEditor();
 
         try {
-          await showLibrary(session);
-          $('status').textContent = `Saved ${name} as V1.`;
+          await loadLibrary(`Saved ${name} as V${version}.`);
         } catch {
-          $('status').textContent =
-            'Recipe saved, but the library could not reload. Refresh the page.';
+          setStatus(`Saved ${name} as V${version}. Click Reload Library to see it.`);
         }
       } catch (error) {
-        message.textContent = error.message || 'Could not save the recipe.';
+        message.textContent = errorText(error);
       } finally {
-        button.disabled = false;
-        $('logout').disabled = false;
+        setBusy(false);
       }
     });
 
     async function start() {
-      if (location.hostname.endsWith('.github.io') ||
-          location.protocol !== 'https:') {
-        throw new Error('Open Bread Lab at its HTTPS Netlify address to sign in.');
+      if (location.protocol !== 'https:' ||
+          location.hostname.endsWith('.github.io')) {
+        throw new Error('Open Bread Lab at its HTTPS Netlify address.');
       }
 
       if (!projectUrl.startsWith('https://') ||
           !publishableKey.startsWith('sb_publishable_')) {
-        throw new Error('Set the Supabase Project URL and Publishable key in index.html.');
+        throw new Error('Set your Supabase Project URL and publishable key at the top of index.html.');
       }
 
       if (!window.supabase) {
@@ -292,15 +392,19 @@
       }
 
       db = window.supabase.createClient(projectUrl, publishableKey);
+      setBusy(true);
 
-      const { data, error } = await db.auth.getSession();
-      if (error) throw error;
-
-      $('fields').disabled = false;
-      await showLibrary(data.session);
+      try {
+        const { data, error } = await db.auth.getSession();
+        if (error) throw error;
+        setSession(data.session);
+        if (session) await loadLibrary();
+      } finally {
+        setBusy(false);
+      }
     }
 
-    start().catch(showError);
+    start().catch(error => setStatus(errorText(error)));
   </script>
 </body>
 </html>
