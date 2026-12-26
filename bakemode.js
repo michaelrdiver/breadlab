@@ -1,5 +1,5 @@
 window.BakeMode = (() => {
-  const PUBLIC_KEY = 'PASTE_PUBLIC_VAPID_KEY';
+  const PUBLIC_KEY = (window.BREADLAB_VAPID_PUBLIC_KEY || '').trim();
   const AUTO_METHOD = 'See the recipe steps.';
   const MAX_MINUTES = 10080; // Seven days
   const contexts = new Map();
