@@ -170,9 +170,10 @@ window.BakeMode = (() => {
   function showSteps(parent, revision) {
     const steps = savedSteps(revision);
     if (!steps.length) return;
+    add(parent, 'h4', 'Instructions');
     const list = add(add(parent, 'details', '', 'panel'), 'ol');
     const caption = document.createElement('summary');
-    caption.textContent = 'Recipe Steps';
+    caption.textContent = 'Steps';
     list.before(caption);
     for (const step of steps) {
       const item = add(list, 'li');
@@ -346,6 +347,80 @@ window.BakeMode = (() => {
     clock.textContent = seconds
       ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} remaining`
       : 'Time is up. Check this step when you’re ready.';
+  }
+
+  function browseSteps(parent, steps, activeIndex) {
+    const area = add(parent, 'section', '', 'bake-instructions');
+    area.setAttribute('aria-label', 'Instructions');
+    add(area, 'h3', 'Instructions');
+
+    if (!steps.length) {
+      add(area, 'p', 'No steps for this recipe.', 'hint');
+      return null;
+    }
+
+    const hasCurrent = Boolean(steps[activeIndex]);
+    let viewed = hasCurrent ? activeIndex : steps.length - 1;
+    const nav = add(area, 'div', '', 'actions');
+    const previous = button(nav, 'Previous', () => show(viewed - 1));
+    const next = button(nav, 'Next', () => show(viewed + 1));
+    const label = add(area, 'p', '', 'hint');
+    label.setAttribute('role', 'status');
+
+    const current = hasCurrent
+      ? add(area, 'section', '', 'panel bake-step-current')
+      : null;
+    if (current) current.setAttribute('aria-current', 'step');
+    const preview = add(area, 'section', '', 'panel bake-step-preview');
+
+    function show(index) {
+      if (index < 0 || index >= steps.length) return;
+      viewed = index;
+      const step = steps[viewed];
+      const isCurrent = hasCurrent && viewed === activeIndex;
+      const kind = isCurrent ? 'Current step' : 'Preview';
+
+      label.textContent = `Step ${viewed + 1} of ${steps.length} - ${kind}`;
+      previous.disabled = viewed === 0;
+      next.disabled = viewed === steps.length - 1;
+      if (current) current.hidden = !isCurrent;
+      preview.hidden = isCurrent;
+      if (isCurrent) return;
+
+      preview.replaceChildren();
+      add(preview, 'h4', step.title);
+      if (step.notes) add(preview, 'p', step.notes, 'text');
+      if (step.type === 'folds') {
+        add(preview, 'p', `${step.rounds} folds, ${durationText(step.minutes)} apart`, 'hint');
+      } else if (step.minutes) {
+        add(preview, 'p', `Timer: ${durationText(step.minutes)}`, 'hint');
+      }
+    }
+
+    let start = null;
+    area.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || !['touch', 'pen'].includes(event.pointerType)) return;
+      start = null;
+      if (event.target.closest('button, input, select, textarea, summary, label, a')) return;
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    });
+
+    area.addEventListener('pointercancel', event => {
+      if (start?.id === event.pointerId) start = null;
+    });
+
+    area.addEventListener('pointerup', event => {
+      if (!start || start.id !== event.pointerId) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        show(viewed + (dx < 0 ? 1 : -1));
+      }
+    });
+
+    show(viewed);
+    return current;
   }
 
   function mountTemperature(parent) {
@@ -526,6 +601,7 @@ window.BakeMode = (() => {
   function render() {
     dock.replaceChildren();
     dock.hidden = !owner;
+    document.body.classList.toggle('bake-focused', Boolean(owner && state && !minimized));
     clock = null;
     if (!owner) return;
 
@@ -599,7 +675,6 @@ window.BakeMode = (() => {
     if (!state) return;
 
     add(dock, 'h2', `${state.recipe.name} — V${state.revision.version}`);
-    mountTemperature(dock);
     const weights = add(dock, 'details', '', 'panel');
     add(weights, 'summary', 'Scaled weights and loaf yield');
     summary(weights, state.batch.ingredients, state.batch.loaves, 'Bake Summary',
@@ -615,6 +690,7 @@ window.BakeMode = (() => {
       notes.open = state.steps.length === 1 && state.steps[0].title === 'Follow the recipe method';
     }
     const step = state.steps[state.ix];
+    const current = browseSteps(dock, state.steps, state.ix);
     if (!step) {
       add(dock, 'h3', 'Bake finished');
       button(dock, 'Log This Batch', event => {
@@ -632,11 +708,10 @@ window.BakeMode = (() => {
         openBake(event.currentTarget, ctx.recipe, ctx.revision, ctx.list, state.batch);
       });
       taskButton(dock, 'Close finished bake', async () => store(null));
+      mountTemperature(dock);
       return;
     }
 
-    const current = add(dock, 'section', '', 'panel');
-    add(current, 'p', `Step ${state.ix + 1} of ${state.steps.length}`, 'hint');
     add(current, 'h3', step.title);
     if (step.notes) add(current, 'p', step.notes, 'text');
     if (step.type === 'folds') add(current, 'strong', `Fold ${state.round} of ${step.rounds}`);
@@ -675,6 +750,7 @@ window.BakeMode = (() => {
       store(null);
       message = 'Bake ended without adding a journal entry.';
     });
+    mountTemperature(dock);
   }
 
   function logged(batch) {

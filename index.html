@@ -79,10 +79,60 @@
     button:disabled { opacity: .55; cursor: default; }
     summary { cursor: pointer; }
     [hidden] { display: none !important; }
+    .app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .65rem;
+    }
+    .app-header h1 { margin: 0; }
+    #library-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+    .bake-focused #library-actions,
+    .bake-focused #recipes { display: none; }
+    .header-icon {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border: 1px solid #c5b7a4;
+      border-radius: .5rem;
+      background: #fff;
+      color: #302319;
+      cursor: pointer;
+    }
+    .header-icon svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #status:empty { display: none; }
+    .bake-instructions { touch-action: pan-y pinch-zoom; }
+    .bake-step-current { background: #e5f4e4; border: 1px solid #a8c9a6; }
+    .bake-step-preview { background: #ececec; border: 1px solid #ccc; }
   </style>
 </head>
 <body>
-  <h1>Bread Lab</h1>
+  <header class="app-header">
+    <h1>Bread Lab</h1>
+    <div id="library-actions" class="actions" hidden>
+      <button id="new-recipe" type="button" class="header-icon" data-guarded
+              aria-label="New Recipe" title="New Recipe">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 5v14M5 12h14"></path>
+        </svg>
+      </button>
+      <button id="reload" type="button" class="header-icon" data-guarded
+              aria-label="Reload Library" title="Reload Library">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 4v6h-6M20 10a8 8 0 1 0 .2 4"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
   <p id="status" role="status">Starting Bread Lab…</p>
 
   <form id="login" method="post" hidden>
@@ -93,11 +143,6 @@
     </fieldset>
   </form>
 
-  <div id="library-actions" class="actions" hidden>
-    <button id="new-recipe" type="button" data-guarded>New Recipe</button>
-    <button id="reload" type="button" data-guarded>Reload Library</button>
-    <button id="logout" type="button">Sign out</button>
-  </div>
 
   <section id="recipe-editor" class="editor" aria-labelledby="recipe-title" hidden>
     <h2 id="recipe-title" tabindex="-1"></h2>
@@ -168,7 +213,7 @@
 
   <main id="recipes" aria-label="Recipe library"></main>
 
-  <script src="./bake-mode.js"></script>
+  <script src="./bake-mode.js?v=bake-layout-f7371a5-r2"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const $ = id => document.getElementById(id);
@@ -407,7 +452,6 @@
       $('login-fields').disabled = busy || !db;
       $('recipe-fields').disabled = busy || !session;
       $('bake-fields').disabled = busy || !session;
-      $('logout').disabled = busy;
       for (const node of document.querySelectorAll('[data-guarded]')) {
         node.disabled = busy || !session || Boolean(draft);
       }
@@ -766,7 +810,7 @@
       const originalCount = baseCount(items);
       const originalSize = total / originalCount;
       const panel = add(parent, 'details', '', 'panel');
-      add(panel, 'summary', `Dough Calculator — V${revision.version}`);
+      add(panel, 'summary', 'Bake');
       if (!goodWeight(originalSize) || !items.every(weighable)) {
         add(panel, 'p', 'Check the ingredient and preferment weights before scaling this version.');
         return;
@@ -1150,11 +1194,11 @@
           entry.open = revision === latest;
           add(entry, 'summary', `V${revision.version}${revision.change_note ? ` — ${revision.change_note}` : ''}`);
           recipeSummary(entry, revision);
+          const list = document.createElement('div');
+          addCalculator(entry, recipe, revision, list);
           showBuilds(entry, revision.ingredients);
           add(entry, 'h4', 'Final Dough');
           showGroups(entry, revision.ingredients);
-          const list = document.createElement('div');
-          addCalculator(entry, recipe, revision, list);
           add(entry, 'h4', 'Method');
           if (revision.method !== BakeMode.AUTO_METHOD) add(entry, 'p', revision.method, 'text');
           BakeMode.showSteps(entry, revision);
@@ -1179,7 +1223,7 @@
       clearLibrary();
       $('recipes').append(cards);
       controls();
-      status(success || (data.length ? 'Your recipe library' : 'No visible recipes. Click New Recipe to add one.'));
+      status(success || (data.length ? '' : 'No recipes yet. Tap + to add one.'));
       let next = 0;
       async function loadPhotos() {
         while (next < covers.length) await covers[next++]();
@@ -1198,13 +1242,6 @@
         $('password').value = '';
         setSession(data.session);
         if (session) await loadLibrary();
-      });
-    });
-    $('logout').addEventListener('click', () => {
-      if (busy || (draft && !window.confirm('Sign out and discard your unsaved edits?'))) return;
-      void runBusy(async () => {
-        check(await db.auth.signOut({ scope: 'local' }));
-        setSession(null);
       });
     });
     $('reload').addEventListener('click', () => {
