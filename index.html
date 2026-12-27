@@ -452,9 +452,14 @@
       const { row, left, right } = tableRow(entry.body);
       const index = ++rowNumber;
       const weight = numeric(left, saved?.grams ?? '', 0, 'any', false);
-      const name = description(right, '', saved?.name ?? '');
+      const defaults = { flour: 'Bread Flour', water: 'Water 1', salt: 'Sea Salt' };
+      const name = description(right, '', saved?.name ?? defaults[key] ?? '');
       const tools = add(right, 'div', '', 'row-tools');
-      const model = { key, weight, name };
+      const model = {
+        key, weight, name,
+        autoSalt: !saved && key === 'salt' && !rows.some(item => item.key === 'salt')
+      };
+      weight.addEventListener('input', () => { model.autoSalt = false; });
       rows.push(model);
       const move = select(tools, { '': 'Move to…', ...categories }, '');
       const remove = trash(tools, `Remove ingredient row ${index}`, () => {
@@ -475,6 +480,7 @@
       move.addEventListener('change', () => {
         if (!categoryKeys.includes(move.value)) return;
         model.key = move.value;
+        model.autoSalt = false;
         sections[model.key].body.append(row);
         move.value = '';
         labelFields();
@@ -484,7 +490,10 @@
       });
       labelFields();
       syncIngredientSections();
-      if (focus) weight.focus();
+      if (focus) {
+        refreshBase();
+        weight.focus();
+      }
     }
     function readIngredients(requireCategories = false) {
       const items = [];
@@ -540,12 +549,9 @@
       }
       leavener.addEventListener('change', syncLeavener);
       syncLeavener();
-      const method = add(add(box, 'label', 'Build instructions (optional)'), 'textarea');
-      method.rows = 2;
-      method.value = saved?.method || '';
       const entry = {
         type, leavener, mother, flourName, flour: flour.field, water: water.field,
-        inoculation: inoculation.field, method
+        inoculation: inoculation.field, savedMethod: saved?.method ?? ''
       };
       builds.push(entry);
       trash(heading, 'Remove this preferment build', () => {
@@ -570,7 +576,7 @@
         if (!goodWeight(grams) || ingredients.some(item => !item.name || !goodWeight(item.grams))) {
           throw new Error(`${name} needs a flour description and positive weights for flour, water, and leavener.`);
         }
-        const preferment = { schema: 1, type, leavener, ingredients, method: entry.method.value.trim() };
+        const preferment = { schema: 1, type, leavener, ingredients, method: entry.savedMethod };
         if (leavener === 'mother') {
           const h = entry.mother.valueAsNumber;
           if (goodWeight(h)) preferment.mother_hydration = h;
@@ -579,8 +585,35 @@
         return { name, grams, category: 'preferment', preferment };
       });
     }
+    function refreshSuggestedSalt() {
+      const salt = rows.find(row => row.key === 'salt' && row.autoSalt);
+      if (!salt) return;
+
+      let flour = 0;
+      let unknownStarterFlour = false;
+      for (const row of rows) {
+        const weight = row.weight.valueAsNumber;
+        if (row.key === 'flour' && goodWeight(weight)) flour += weight;
+      }
+      for (const build of builds) {
+        const weight = build.flour.valueAsNumber;
+        if (goodWeight(weight)) flour += weight;
+        if (build.leavener.value !== 'mother') continue;
+        const starter = build.inoculation.valueAsNumber;
+        if (!goodWeight(starter)) continue;
+        const hydration = build.mother.valueAsNumber;
+        if (goodWeight(hydration)) flour += starter / (1 + hydration / 100);
+        else unknownStarterFlour = true;
+      }
+      const suggested = flour * 0.02;
+      salt.weight.value = !unknownStarterFlour && goodWeight(suggested)
+        ? String(Number(suggested.toFixed(2)) || suggested)
+        : '';
+    }
+
     function refreshBase() {
       if (draft?.kind !== 'recipe') return;
+      refreshSuggestedSalt();
       const target = $('base-summary');
       const loaves = $('base-loaves').valueAsNumber;
       target.replaceChildren();

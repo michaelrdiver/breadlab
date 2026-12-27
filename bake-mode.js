@@ -12,10 +12,17 @@ window.BakeMode = (() => {
   let state = null, owner = null, minimized = false, working = false;
   let message = '', clock = null, lastTest = null;
 
+  const presets = [
+    ['preferment', 'Preferment', 'Preferment rest'],
+    ['autolyze', 'Autolyze', 'Autolyze'],
+    ['folds', 'Stretch Fold', 'Stretch & fold'],
+    ['bulk', 'Bulk', 'Bulk Fermentation'],
+    ['finalShape', 'Final Shape', 'Final Shape'],
+    ['bake', 'Bake', 'Bake']
+  ];
   const types = {
     step: 'Recipe step',
-    preferment: 'Preferment rest',
-    folds: 'Stretch & fold'
+    ...Object.fromEntries(presets.map(([type, , title]) => [type, title]))
   };
   const savedSteps = revision => {
     const value = revision?.ingredients?.[0]?.breadlab_steps;
@@ -71,8 +78,8 @@ window.BakeMode = (() => {
       'Add steps in baking order. Set the timer here once; you can adjust it during a bake.', 'hint');
     const toolbar = add(editor, 'div', '', 'actions');
     const list = add(editor, 'div');
-    for (const [type, title] of Object.entries(types)) {
-      button(toolbar, `+ ${title}`, () => insert({ type }, true));
+    for (const [type, label] of presets) {
+      button(toolbar, label, () => insert({ type }, true));
     }
 
     function reorder() {
@@ -134,7 +141,7 @@ window.BakeMode = (() => {
       row.timer = timer;
       editorRows.push(row);
       reorder();
-      if (focus) (type === 'step' ? row.title : timer.querySelector('input')).focus();
+      if (focus) (timer.hidden ? row.title : timer.querySelector('input')).focus();
     }
     for (const step of savedSteps(template)) insert(step);
   }
