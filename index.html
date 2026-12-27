@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bread Lab</title>
   <script src="./supabase-config.js"></script>
+  <link rel="manifest" href="./bake.webmanifest">
   <style>
     :root { color-scheme: light; }
     body {
@@ -155,6 +156,7 @@
 
   <main id="recipes" aria-label="Recipe library"></main>
 
+  <script src="./bake-mode.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const $ = id => document.getElementById(id);
@@ -413,6 +415,7 @@
     }
     function setSession(next) {
       session = next;
+      BakeMode.sync();
       $('login').hidden = Boolean(session);
       $('library-actions').hidden = !session;
       if (!session) {
@@ -623,6 +626,7 @@
       }
       syncIngredientSections();
       refreshBase();
+      BakeMode.mountSteps(template);
       showEditor('recipe');
     }
 
@@ -650,6 +654,7 @@
         : 'Enter a positive whole number of loaves and a dough weight greater than zero.';
     }
     function addCalculator(parent, recipe, revision, bakeList) {
+      BakeMode.attach(recipe, revision, bakeList);
       const items = revision.ingredients;
       const total = totalWeight(items);
       const originalCount = baseCount(items);
@@ -699,6 +704,7 @@
         add(result, 'h4', 'Scaled final dough — whole batch');
         showGroups(result, batch.ingredients);
         add(result, 'p', 'Displayed weights are rounded. The preferment is counted once.', 'hint');
+        button(result, 'Start Bake Mode', () => BakeMode.launch(recipe, revision, batch), true);
         button(result, 'Log This Batch', event =>
           openBake(event.currentTarget, recipe, revision, bakeList, batch), true);
       });
@@ -1040,7 +1046,8 @@
           const list = document.createElement('div');
           addCalculator(entry, recipe, revision, list);
           add(entry, 'h4', 'Method');
-          add(entry, 'p', revision.method, 'text');
+          if (revision.method !== BakeMode.AUTO_METHOD) add(entry, 'p', revision.method, 'text');
+          BakeMode.showSteps(entry, revision);
 
           const journal = add(entry, 'section', '', 'panel');
           add(journal, 'h3', `Bake Journal — V${revision.version}`);
@@ -1109,12 +1116,14 @@
       if (busy || !session || draft?.kind !== 'recipe') return;
       const { recipe, baseVersion } = draft;
       const name = recipe ? recipe.name : $('recipe-name').value.trim();
-      const method = $('method').value.trim();
+
       const note = $('change-note').value.trim();
       const loaves = $('base-loaves').valueAsNumber;
       const message = $('recipe-message');
       void runBusy(async () => {
-        if (!name || !method) throw new Error('Enter a recipe name and method.');
+        const steps = BakeMode.readSteps();
+        const method = $('method').value.trim() || (steps.length ? BakeMode.AUTO_METHOD : '');
+        if (!name || !method) throw new Error('Enter the recipe name and add steps or method notes.');
         if (recipe && !note) throw new Error('Enter a note about what changed.');
         if (!goodCount(loaves)) throw new Error('Enter a positive whole number of loaves.');
         const finalDough = readIngredients(true);
@@ -1122,6 +1131,7 @@
         const ingredients = [...finalDough, ...readBuilds(true)];
         if (!goodWeight(totalWeight(ingredients))) throw new Error('Check the ingredient weights.');
         ingredients[0].breadlab_yield = { loaves };
+        ingredients[0].breadlab_steps = { version: 1, steps };
         const values = { p_ingredients: ingredients, p_method: method };
         message.textContent = 'Saving…';
         const data = check(recipe
@@ -1140,7 +1150,7 @@
     $('bake-form').addEventListener('submit', event => {
       event.preventDefault();
       if (busy || !session || draft?.kind !== 'bake') return;
-      const { recipe, revision, list } = draft;
+      const { recipe, revision, list, batch } = draft;
       const userId = session.user.id;
       const message = $('bake-message');
       void runBusy(async () => {
@@ -1152,6 +1162,7 @@
         if (snapshot) row.batch_snapshot = snapshot;
         message.textContent = 'Saving bake…';
         const saved = check(await db.from('bake_entries').insert(row).select(bakeColumns).single());
+        BakeMode.logged(batch);
         closeEditor();
         try {
           const { item, photo } = insertBake(list, saved, userId);
