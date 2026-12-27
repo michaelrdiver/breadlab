@@ -111,6 +111,18 @@
             <input id="base-loaves" type="number" inputmode="numeric" min="1" step="1" value="1" required>
           </label>
           <div id="base-summary" role="status"></div>
+          <label>Description
+            <textarea id="recipe-description" rows="3" maxlength="4000"></textarea>
+          </label>
+          <label>Desired Dough Temperature (DDT, &deg;F)
+            <input id="recipe-ddt" type="number" min="32" max="120" step="any" inputmode="decimal">
+          </label>
+          <label>Reference Base Temperature (BT, sum in &deg;F)
+            <input id="recipe-bt" type="number" step="any" inputmode="decimal">
+          </label>
+          <label>Dough Consistency (DC)
+            <input id="recipe-dc" maxlength="200" placeholder="e.g. Soft and tacky">
+          </label>
         </section>
 
         <section class="category preferment">
@@ -344,7 +356,37 @@
       add(box, 'h4', title);
       summaryValues(box, items, count, perLoaf);
     }
-    function summaryValues(parent, items, count, perLoaf = null) {
+    function recipeDetails(items) {
+      return items?.[0]?.breadlab_details ?? {};
+    }
+    function readTemperature(field) {
+      return field.validity.valid && Number.isFinite(field.valueAsNumber)
+        ? field.valueAsNumber : null;
+    }
+    function fahrenheit(value) {
+      return Number.isFinite(value) ? `${Number(value.toFixed(1))} \u00b0F` : 'Not set';
+    }
+    function recipeSummary(parent, revision) {
+      const items = revision.ingredients;
+      const info = recipeDetails(items);
+      const panel = add(parent, 'details', '', 'panel');
+      add(panel, 'summary', 'Recipe Summary');
+      panel.open = true;
+      add(panel, 'h4', 'Description');
+      add(panel, 'p', info.description || 'No description yet.', 'text');
+      const metrics = add(panel, 'dl', '', 'metrics');
+      for (const [label, value] of [
+        ['Desired Dough Temperature (DDT)', fahrenheit(info.ddt)],
+        ['Base Temperature (BT, reference sum)', fahrenheit(info.bt)],
+        ['Dough Consistency (DC)', info.dc || 'Not set']
+      ]) {
+        const pair = add(metrics, 'div');
+        add(pair, 'dt', label);
+        add(pair, 'dd', value);
+      }
+      summaryValues(panel, items, baseCount(items), null, 'Loaf Weight (unbaked)');
+    }
+    function summaryValues(parent, items, count, perLoaf = null, loafLabel = 'Dough per loaf') {
       const total = totalWeight(items);
       const hasTotal = goodWeight(total);
       const h = hasTotal ? hydration(items) : {};
@@ -353,7 +395,7 @@
         ['Hydration', h.percent === undefined ? '—' : `${format.format(h.percent)}%`],
         ['Total dough weight', hasTotal ? grams(total) : '—'],
         ['Number of loaves', goodCount(count) ? format.format(count) : '—'],
-        ['Dough per loaf', goodCount(count) && hasTotal ? grams(perLoaf ?? total / count) : '—']
+        [loafLabel, goodCount(count) && hasTotal ? grams(perLoaf ?? total / count) : '—']
       ]) {
         const pair = add(list, 'div');
         add(pair, 'dt', label); add(pair, 'dd', value);
@@ -659,6 +701,11 @@
       }
       syncIngredientSections();
       refreshBase();
+      const details = recipeDetails(template?.ingredients);
+      $('recipe-description').value = details.description ?? '';
+      $('recipe-ddt').value = details.ddt ?? '';
+      $('recipe-bt').value = details.bt ?? '';
+      $('recipe-dc').value = details.dc ?? '';
       BakeMode.mountSteps(template);
       showEditor('recipe');
     }
@@ -1102,7 +1149,7 @@
           const entry = add(card, 'details', '', 'revision');
           entry.open = revision === latest;
           add(entry, 'summary', `V${revision.version}${revision.change_note ? ` — ${revision.change_note}` : ''}`);
-          summary(entry, revision.ingredients, baseCount(revision.ingredients));
+          recipeSummary(entry, revision);
           showBuilds(entry, revision.ingredients);
           add(entry, 'h4', 'Final Dough');
           showGroups(entry, revision.ingredients);
@@ -1195,6 +1242,12 @@
         if (!goodWeight(totalWeight(ingredients))) throw new Error('Check the ingredient weights.');
         ingredients[0].breadlab_yield = { loaves };
         ingredients[0].breadlab_steps = { version: 1, steps };
+        ingredients[0].breadlab_details = {
+          description: $('recipe-description').value.trim(),
+          ddt: readTemperature($('recipe-ddt')),
+          bt: readTemperature($('recipe-bt')),
+          dc: $('recipe-dc').value.trim()
+        };
         const values = { p_ingredients: ingredients, p_method: method };
         message.textContent = 'Saving…';
         const data = check(recipe

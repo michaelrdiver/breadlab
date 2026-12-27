@@ -317,6 +317,7 @@ window.BakeMode = (() => {
         store({
           recipe: { id: recipe.id, name: recipe.name },
           revision: { id: revision.id, version: revision.version },
+          recipeDDT: recipeDetails(revision.ingredients).ddt ?? null,
           method: revision.method, batch, steps, ix: 0, round: 1,
           timer: null, override: null
         });
@@ -345,6 +346,152 @@ window.BakeMode = (() => {
     clock.textContent = seconds
       ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} remaining`
       : 'Time is up. Check this step when you’re ready.';
+  }
+
+  function mountTemperature(parent) {
+    const key = `breadlab.ddt.v1.${owner}`;
+    let prefs = {};
+    try { prefs = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch {}
+    const prior = state.doughTemperature || {};
+    const factors = { ...prefs.factors };
+    const panel = add(parent, 'details', '', 'panel');
+    add(panel, 'summary', 'Dough Temperature / Water Calculator');
+    panel.open = prior.open ?? true;
+    const grid = add(panel, 'div', '', 'grid');
+
+    function field(parent, label, value, min = -40, max = 212) {
+      const input = numeric(add(parent, 'label', label), value ?? '', min, 'any', false);
+      input.max = String(max);
+      return input;
+    }
+
+    const original = contexts.get(String(state.revision.id))?.revision?.ingredients;
+    const ddt = state.recipeDDT ?? recipeDetails(original).ddt;
+    add(grid, 'p', `Recipe DDT: ${fahrenheit(ddt)}`);
+    const ambient = field(grid, 'Ambient temperature (\u00b0F)', prefs.ambient);
+    const mixers = { hand: 'Hand', orbital: 'Orbital', spiral: 'Spiral' };
+    const mixer = select(add(grid, 'label', 'Mixer type'), mixers,
+      Object.prototype.hasOwnProperty.call(mixers, prior.mixer) ? prior.mixer : 'spiral');
+    const friction = field(grid, 'Mixer friction factor (\u00b0F difference)',
+      factors[mixer.value], -100, 150);
+    const actual = field(grid, 'Measured dough temperature after mixing (\u00b0F)',
+      prior.actual);
+    const output = add(panel, 'p');
+    output.setAttribute('role', 'status');
+    const calibration = add(panel, 'p', '', 'hint');
+    const saveStatus = add(panel, 'p', '', 'hint');
+
+    const ingredients = add(panel, 'details');
+    add(ingredients, 'summary', 'Ingredient temperatures');
+    ingredients.open = prior.ingredientsOpen ?? true;
+    add(ingredients, 'p',
+      'Use the finished preferment temperature for the final mix. Build ingredients and add-ins are recorded separately.', 'hint');
+    const rows = [];
+
+    function row(parent, id, item, group, name) {
+      const weight = Number(item.grams);
+      const input = field(parent, `${name} (${grams(weight)}) \u00b0F`, prior.values?.[id]);
+      rows.push({ id, group, weight, input });
+    }
+
+    state.batch.ingredients.forEach((item, i) => {
+      const group = categoryOf(item);
+      const label = `${i + 1}. ${item.name}${group === 'preferment' ? ' (finished)' : ''}`;
+      row(ingredients, String(i), item, group, label);
+      if (isBuild(item)) {
+        const build = add(ingredients, 'details');
+        add(build, 'summary', `${item.name} build temperatures`);
+        item.preferment.ingredients.forEach((part, j) =>
+          row(build, `${i}.${j}`, part, 'build', part.name));
+      }
+    });
+
+    function groupTemperature(group) {
+      const parts = rows.filter(r => r.group === group && r.weight > 0);
+      const values = parts.map(r => readTemperature(r.input));
+      const weight = parts.reduce((sum, r) => sum + r.weight, 0);
+      return {
+        present: parts.length > 0,
+        value: weight && values.every(v => v !== null)
+          ? parts.reduce((sum, r, i) => sum + r.weight * values[i], 0) / weight
+          : null
+      };
+    }
+
+    function calculate() {
+      calibration.textContent = '';
+      const room = readTemperature(ambient);
+      const ff = readTemperature(friction);
+      const measured = readTemperature(actual);
+      const flour = groupTemperature('flour');
+      const water = groupTemperature('water');
+      const pref = groupTemperature('preferment');
+
+      if (!flour.present || !water.present) {
+        output.textContent = 'This calculation needs categorized flour and water in the final dough.';
+        return;
+      }
+      if (room === null || flour.value === null || (pref.present && pref.value === null)) {
+        output.textContent = 'Enter ambient, all final-dough flour temperatures, and any finished preferment temperatures.';
+        return;
+      }
+
+      const n = pref.present ? 4 : 3;
+      const known = room + flour.value + (pref.value ?? 0);
+      if (measured !== null && water.value !== null) {
+        calibration.textContent = `Measured friction factor for this mix: ${
+          fahrenheit(n * measured - known - water.value)}. Enter that value above to reuse it for this mixer.`;
+      }
+      if (!Number.isFinite(ddt)) {
+        output.textContent = 'Set a DDT in a new recipe revision to calculate the required water temperature.';
+        return;
+      }
+      if (ff === null) {
+        output.textContent = 'Enter a friction factor for the selected mixer. To measure it, enter actual water and finished dough temperatures.';
+        return;
+      }
+
+      const required = n * ddt - known - ff;
+      const bt = room + flour.value + required;
+      output.textContent = required < 32 || required > 212
+        ? `Calculated water temperature: ${fahrenheit(required)}. Outside the liquid-water range; check the inputs.`
+        : `Required mixing-water temperature: ${fahrenheit(required)}. Calculated BT: ${fahrenheit(bt)} (room + flour + water).`;
+      if (water.value !== null) {
+        output.textContent += ` Estimated dough temperature: ${fahrenheit((known + ff + water.value) / n)}.`;
+      }
+    }
+
+    function save() {
+      if (!panel.isConnected || !state) return;
+      try {
+        store({ ...state, doughTemperature: {
+          open: panel.open, ingredientsOpen: ingredients.open, mixer: mixer.value,
+          actual: readTemperature(actual),
+          values: Object.fromEntries(rows.map(r => [r.id, readTemperature(r.input)]))
+        } });
+        localStorage.setItem(key, JSON.stringify({
+          ambient: readTemperature(ambient), factors
+        }));
+        saveStatus.textContent = '';
+      } catch {
+        saveStatus.textContent = 'Temperature settings could not be saved on this device.';
+      }
+    }
+
+    panel.addEventListener('input', event => {
+      if (event.target === mixer) return;
+      if (event.target === friction) factors[mixer.value] = readTemperature(friction);
+      calculate();
+      save();
+    });
+    mixer.addEventListener('change', () => {
+      friction.value = factors[mixer.value] ?? '';
+      calculate();
+      save();
+    });
+    panel.addEventListener('toggle', save);
+    ingredients.addEventListener('toggle', save);
+    calculate();
   }
 
   function render() {
@@ -423,6 +570,7 @@ window.BakeMode = (() => {
     if (!state) return;
 
     add(dock, 'h2', `${state.recipe.name} — V${state.revision.version}`);
+    mountTemperature(dock);
     const weights = add(dock, 'details', '', 'panel');
     add(weights, 'summary', 'Scaled weights and loaf yield');
     summary(weights, state.batch.ingredients, state.batch.loaves, 'Bake Summary',
