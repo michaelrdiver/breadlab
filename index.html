@@ -664,21 +664,47 @@
     }
 
     function weighable(item) {
-      const grams = Number(item.grams);
-      if (!goodWeight(grams)) return false;
+      const weight = Number(item.grams);
+      const rounded = item.scaled_rounded === true;
+      const valid = n => rounded ? Number.isFinite(n) && n >= 0 : goodWeight(n);
+      if (!valid(weight)) return false;
       if (!isBuild(item)) return true;
       const parts = item.preferment.ingredients;
-      return Array.isArray(parts) && parts.length === 3 &&
-        parts.every(part => goodWeight(Number(part.grams))) &&
-        Math.abs(totalWeight(parts) - grams) <= grams * 1e-10;
+      if (!Array.isArray(parts) || parts.length !== 3 ||
+          !parts.every(part => valid(Number(part.grams)))) return false;
+      const sum = totalWeight(parts);
+      return rounded ? weight === Math.round(sum) : Math.abs(sum - weight) <= weight * 1e-10;
     }
+
+    function isDryYeast(name) {
+      return /^(?:instant|active)\s+dry\s+yeast$/i.test(String(name ?? '').trim());
+    }
+
+    function scaleWeight(weight, factor, dryYeast) {
+      const scaled = Number(weight) * factor;
+      return dryYeast ? Math.round(scaled * 10) / 10 : Math.round(scaled);
+    }
+
     function scaleItem(item, factor) {
-      const scaled = { name: item.name, category: categoryOf(item), grams: Number(item.grams) * factor };
-      if (!isBuild(item)) return scaled;
-      const ingredients = item.preferment.ingredients.map(part => ({
-        ...part, grams: Number(part.grams) * factor
+      const scaled = {
+        name: item.name,
+        category: categoryOf(item),
+        scaled_rounded: true
+      };
+      if (!isBuild(item)) {
+        return { ...scaled, grams: scaleWeight(item.grams, factor, isDryYeast(item.name)) };
+      }
+      const { leavener } = item.preferment;
+      const ingredients = item.preferment.ingredients.map((part, i) => ({
+        ...part,
+        grams: scaleWeight(part.grams, factor,
+          i === 2 && (leavener === 'instant' || leavener === 'active'))
       }));
-      return { ...scaled, grams: totalWeight(ingredients), preferment: { ...item.preferment, ingredients } };
+      return {
+        ...scaled,
+        grams: Math.round(totalWeight(ingredients)),
+        preferment: { ...item.preferment, ingredients }
+      };
     }
     function targetLine(batch) {
       const { loaves, grams_per_loaf: size } = batch;
@@ -736,7 +762,12 @@
         showBuilds(result, batch.ingredients, 'Scaled preferment — mix first');
         add(result, 'h4', 'Scaled final dough — whole batch');
         showGroups(result, batch.ingredients);
-        add(result, 'p', 'Displayed weights are rounded. The preferment is counted once.', 'hint');
+        add(result, 'p',
+          'Scaled weights: whole grams, except instant and active dry yeast (0.1 g). The total may differ slightly from your target.', 'hint');
+        if (batch.ingredients.some(item =>
+          item.grams === 0 || (isBuild(item) && item.preferment.ingredients.some(part => part.grams === 0)))) {
+          add(result, 'p', 'At least one ingredient rounded to 0 g. Check the amounts before mixing.', 'hint');
+        }
         button(result, 'Start Bake Mode', () => BakeMode.launch(recipe, revision, batch), true);
         button(result, 'Log This Batch', event =>
           openBake(event.currentTarget, recipe, revision, bakeList, batch), true);
@@ -767,8 +798,7 @@
           const body = table(group(fields, key), `Actual ${labels[key].toLowerCase()} weights`, 'Actual (g)');
           for (const item of items) {
             const { left, right } = tableRow(body);
-            const precision = item.grams >= .01 ? Number(item.grams.toFixed(2)) : item.grams;
-            const field = numeric(left, precision);
+            const field = numeric(left, item.grams);
             field.setAttribute('aria-label', `Actual grams for ${item.name}`);
             right.textContent = item.name;
             add(right, 'small', `Calculator: ${grams(item.grams)}`, 'hint');
