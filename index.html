@@ -30,7 +30,6 @@
       display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem;
       align-items: start; margin-bottom: .75rem;
     }
-    .recipe-header.has-cover { grid-template-columns: minmax(0, 1fr) 25%; }
     .recipe-header h2 { margin: 0 0 .5rem; }
     .cover { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; border-radius: .5rem; }
     .divider, .revision, .bake { border-top: 1px solid #d9d0c4; margin-top: .75rem; padding-top: .75rem; }
@@ -113,11 +112,28 @@
     .bake-instructions { touch-action: pan-y pinch-zoom; }
     .bake-step-current { background: #e5f4e4; border: 1px solid #a8c9a6; }
     .bake-step-preview { background: #ececec; border: 1px solid #ccc; }
+    #app-build { display: block; font-size: .72rem; color: #655648; }
+    .recipe-header { grid-template-columns: minmax(0, 1fr) minmax(56px, 25%); }
+    .loaf-photo { display: grid; justify-items: center; gap: .2rem; min-width: 0; }
+    .loaf-photo-placeholder {
+      display: grid; place-items: center;
+      width: 100%; aspect-ratio: 1; min-height: 44px;
+      border: 1px dashed #9c8974; border-radius: .5rem;
+      background: #faf5eb; color: #655648; cursor: pointer;
+    }
+    .loaf-photo-placeholder svg {
+      width: 1.65rem; height: 1.65rem; fill: none; stroke: currentColor;
+      stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .water-equation { font-weight: 650; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
   <header class="app-header">
-    <h1>Bread Lab</h1>
+    <div class="app-brand">
+      <h1>Bread Lab</h1>
+      <small id="app-build">Build local</small>
+    </div>
     <div id="library-actions" class="actions" hidden>
       <button id="new-recipe" type="button" class="header-icon" data-guarded
               aria-label="New Recipe" title="New Recipe">
@@ -213,7 +229,7 @@
 
   <main id="recipes" aria-label="Recipe library"></main>
 
-  <script src="./bake-mode.js?v=bake-layout-f7371a5-r2"></script>
+  <script src="./bake-mode.js?v=local"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const $ = id => document.getElementById(id);
@@ -968,7 +984,7 @@
       const header = add(card, 'header', '', 'recipe-header');
       const title = add(header, 'div');
       add(title, 'h2', recipe.name);
-      const actions = add(title, 'div', '', 'actions');
+      const media = add(header, 'div', '', 'loaf-photo');
       const message = add(title, 'div', '', 'hint');
       message.setAttribute('role', 'status');
       const picker = add(title, 'input');
@@ -980,14 +996,20 @@
       function paint(blob) {
         image?.remove(); releasePhoto(url);
         image = null; url = null;
-        header.classList.toggle('has-cover', Boolean(blob));
         if (!blob) return;
-        image = add(header, 'img', '', 'cover');
+        image = add(media, 'img', '', 'cover');
+        media.insertBefore(image, remove);
         image.alt = `Loaf photo for ${recipe.name}`;
         image.src = url = recordPhoto(blob);
       }
-      const choose = button(actions, 'Add Loaf Photo', () => picker.click(), true);
-      const remove = trash(actions, `Remove loaf photo for ${recipe.name}`, async () => {
+      const choose = button(media, '', () => picker.click(), true);
+      choose.className = 'loaf-photo-placeholder';
+      choose.setAttribute('aria-label', `Add loaf photo for ${recipe.name}`);
+      choose.title = choose.getAttribute('aria-label');
+      choose.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+        '<rect x="3" y="5" width="18" height="14" rx="2"/>' +
+        '<circle cx="8" cy="10" r="1"/><path d="m4 17 5-4 3 3 4-5 4 5"/></svg>';
+      const remove = trash(media, `Remove loaf photo for ${recipe.name}`, async () => {
         if (!current() || busy || draft || !recipe.loaf_photo_id ||
             !window.confirm('Remove the loaf photo from this recipe header?')) return;
         await runBusy(async () => {
@@ -1001,7 +1023,7 @@
         if (current() && !recipe.loaf_photo_id) choose.focus();
       });
       function sync() {
-        choose.textContent = recipe.loaf_photo_id ? 'Change Loaf Photo' : 'Add Loaf Photo';
+        choose.hidden = Boolean(recipe.loaf_photo_id);
         remove.hidden = !recipe.loaf_photo_id;
       }
       sync();
