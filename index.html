@@ -394,21 +394,24 @@
       }
     }
 
-    // NEW: collapse/expand all open heading levels (<details> elements)
-    function toggleAllDetails() {
-      const container = $('recipes');
-      if (!container) return;
+<!-- inside function toggleAllDetails() replace the whole function with this: -->
 
-      const details = [...container.querySelectorAll('details')];
-      if (!details.length) return;
+function toggleAllDetails() {
+  const container = $('recipes');
+  if (!container) return;
 
-      // If any are closed, expand all; otherwise collapse all.
-      const shouldOpen = details.some(d => !d.open);
-      for (const d of details) d.open = shouldOpen;
+  const details = [...container.querySelectorAll('details')];
+  if (!details.length) return;
 
-      // Keep focus sensible for keyboard users.
-      details[shouldOpen ? 0 : details.length - 1]?.querySelector('summary')?.focus?.();
-    }
+  // NEW behavior: default everything to closed, then toggle open/close.
+  // If any are currently open, collapse all; otherwise expand all.
+  const shouldOpen = details.some(d => d.open === true);
+  for (const d of details) d.open = !shouldOpen;
+
+  // Keep focus sensible for keyboard users.
+  details[!shouldOpen ? 0 : details.length - 1]?.querySelector('summary')?.focus?.();
+}
+
 
     function hydration(items) {
       let flour = 0, water = 0;
@@ -1286,6 +1289,9 @@
       }
       clearLibrary();
       $('recipes').append(cards);
+      // right after: $('recipes').append(cards);
+      for (const d of $('recipes').querySelectorAll('details')) d.open = false;
+
       controls();
       status(success || (data.length ? '' : 'No recipes yet. Tap + to add one.'));
       let next = 0;
