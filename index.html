@@ -1154,7 +1154,7 @@
       }
       let opened = false;
       details.addEventListener('toggle', () => {
-        if (details.open && !opened) { opened = true; void load(); }
+        if (details.open && !opened) { opened = false; void load(); }
       });
       return details;
     }
